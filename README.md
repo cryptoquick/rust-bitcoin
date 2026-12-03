@@ -78,9 +78,17 @@ Use `Cargo-minimal.lock` to build the MSRV by copying to `Cargo.lock` and buildi
 ## Nix 2.36
 
 A Nix flake in this repository requires Nix 2.36 or newer. Enter the pinned
-Rust 1.100.1 development shell with `nix develop` or `just develop`. The default
-`just` recipes (`build`, `check`, `test`, `fmt`, `update`) wrap those Nix
-commands.
+Rust 1.100.1 development shell with `nix develop` or `just develop`. The same
+shell is also `devShells.ci` (`nix develop .#ci` or `just ci`). It includes
+nightly matching `rbmt.toolchains.nightly` with rust-src, MSRV 1.74.0, extra
+targets (`i686-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
+`s390x-unknown-linux-gnu`, `thumbv7m-none-eabi`), pkgsCross linkers, qemu
+(including `qemu-system-arm` and qemu-user), gcc-arm-embedded, clang, jq, git,
+and cargo-mutants when those nixpkgs attributes exist. Remaining rust.yml jobs
+have `just ci-*` wrappers (`ci-bench`, `ci-embedded`, `ci-cross`, `ci-i686`,
+`ci-asan`, `ci-kani`, `ci-policy`, `ci-reexports`, `ci-encodable`,
+`ci-mutants`, `ci-generate-api`, `ci-prerelease`). The default `just` recipes
+(`build`, `check`, `test`, `fmt`, `update`) wrap those Nix commands.
 
 ## No-std support
 

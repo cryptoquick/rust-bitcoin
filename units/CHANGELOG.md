@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-03
+
+* Add `BlockCountOverflowError`
+
 ## [0.7.0] - 2026-10-29
 
 The last last RC release.

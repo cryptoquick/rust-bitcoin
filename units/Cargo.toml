@@ -1,6 +1,6 @@
 [package]
 name = "bitcoin-units"
-version = "0.7.0"
+version = "0.8.0"
 authors = ["Andrew Poelstra <apoelstra@wpsoftware.net>", "Tobin C. Harding <me@tobin.cc>"]
 license = "CC0-1.0"
 repository = "https://github.com/rust-bitcoin/rust-bitcoin/"
@@ -22,7 +22,7 @@ serde = ["dep:serde", "internals/serde"]
 [dependencies]
 internals = { package = "bitcoin-internals", path = "../internals", version = "0.8.2" }
 
-encoding = { package = "bitcoin-consensus-encoding", path = "../consensus_encoding", version = "1.0.0", default-features = false, optional = true }
+encoding = { package = "bitcoin-consensus-encoding", path = "../consensus_encoding", version = "1.3.0", default-features = false, optional = true }
 serde = { version = "1.0.195", default-features = false, optional = true }
 arbitrary = { version = "1.4.1", optional = true }
 
