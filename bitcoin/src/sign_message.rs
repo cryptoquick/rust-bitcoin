@@ -65,7 +65,7 @@ mod message_signing {
             if bytes[0] < 27 {
                 return Err(secp256k1::Error::InvalidRecoveryId);
             };
-            let recid = RecoveryId::try_from(((bytes[0] - 27) & 0x03) as i32)?;
+            let recid = RecoveryId::try_from(i32::from((bytes[0] - 27) & 0x03))?;
             Ok(Self {
                 signature: RecoverableSignature::from_compact(&bytes[1..], recid)?,
                 compressed: ((bytes[0] - 27) & 0x04) != 0,
@@ -248,11 +248,9 @@ mod tests {
     use alloc::string::String;
     use alloc::string::ToString;
 
-    use super::*;
-
     #[test]
-    fn test_signed_msg_hash() {
-        let hash = signed_msg_hash("test");
+    fn signed_msg_hash() {
+        let hash = super::signed_msg_hash("test");
         assert_eq!(
             hash.to_string(),
             "a6f87fe6d58a032c320ff8d1541656f0282c2c7bfcc69d61af4c8e8ed528e49c"
@@ -265,7 +263,7 @@ mod tests {
     #[cfg(feature = "secp-recovery")]
     #[cfg(feature = "std")]
     fn message_signature() {
-        use crate::{Address, AddressType, FullPublicKey, Network, NetworkKind, PrivateKey};
+        use crate::{Address, AddressParams, AddressType, FullPublicKey, PrivateKey};
 
         let message = "rust-bitcoin MessageSignature test";
         let msg_hash = super::signed_msg_hash(message);
@@ -273,7 +271,7 @@ mod tests {
         let privkey = PrivateKey::generate();
         let secp_key = secp256k1::SecretKey::from_secret_bytes(privkey.to_secret_bytes())
             .expect("to_secret_bytes yields underlying valid secp bytes");
-        let signature = MessageSignature::new(
+        let signature = super::MessageSignature::new(
             secp256k1::ecdsa::RecoverableSignature::sign_ecdsa_recoverable(msg, &secp_key),
             privkey.compressed(),
         );
@@ -287,19 +285,19 @@ mod tests {
             .try_into()
             .expect("compressed was set to true");
 
-        let p2pkh = Address::p2pkh(pubkey, NetworkKind::Main);
+        let p2pkh = Address::p2pkh(pubkey, AddressParams::MAINNET);
         assert_eq!(signature2.is_signed_by_address(&p2pkh, msg_hash), Ok(true));
-        let p2wpkh = Address::p2wpkh(pubkey, Network::Bitcoin);
+        let p2wpkh = Address::p2wpkh(pubkey, AddressParams::MAINNET);
         assert_eq!(
             signature2.is_signed_by_address(&p2wpkh, msg_hash),
-            Err(MessageSignatureError::UnsupportedAddressType(AddressType::P2wpkh))
+            Err(super::MessageSignatureError::UnsupportedAddressType(AddressType::P2wpkh))
         );
-        let p2shwpkh = Address::p2shwpkh(pubkey, NetworkKind::Main);
+        let p2shwpkh = Address::p2shwpkh(pubkey, AddressParams::MAINNET);
         assert_eq!(
             signature2.is_signed_by_address(&p2shwpkh, msg_hash),
-            Err(MessageSignatureError::UnsupportedAddressType(AddressType::P2sh))
+            Err(super::MessageSignatureError::UnsupportedAddressType(AddressType::P2sh))
         );
-        let p2pkh = Address::p2pkh(pubkey, Network::Bitcoin);
+        let p2pkh = Address::p2pkh(pubkey, AddressParams::MAINNET);
         assert_eq!(signature2.is_signed_by_address(&p2pkh, msg_hash), Ok(true));
 
         assert_eq!(pubkey, FullPublicKey::from_private_key(&privkey));
@@ -316,7 +314,7 @@ mod tests {
         use base64::prelude::{Engine as _, BASE64_STANDARD};
 
         use crate::crypto::key::LegacyPublicKey;
-        use crate::{Address, NetworkKind};
+        use crate::{Address, AddressParams};
 
         let message = "a different message from what was signed";
         let msg_hash = super::signed_msg_hash(message);
@@ -333,7 +331,7 @@ mod tests {
         )
         .expect("pubkey slice");
 
-        let p2pkh = Address::p2pkh(pubkey, NetworkKind::Main);
+        let p2pkh = Address::p2pkh(pubkey, AddressParams::MAINNET);
         assert_eq!(signature.is_signed_by_address(&p2pkh, msg_hash), Ok(false));
     }
 

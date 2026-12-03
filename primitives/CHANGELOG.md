@@ -2,6 +2,78 @@
 
 ## [Unreleased]
 
+# [0.104.0] - 2026-10-30
+
+- Move `OP_CODESEPARATOR` docs to `ScriptCode` [#6986](https://github.com/rust-bitcoin/rust-bitcoin/pull/6986)
+- Implement `ExactSizeEncoder` for `TransactionEncoder` and `BlockEncoder` [#6906](https://github.com/rust-bitcoin/rust-bitcoin/pull/6906)
+- Export `WitnessMerkleNode` encoder, decoder, and decoder error types [#6995](https://github.com/rust-bitcoin/rust-bitcoin/pull/6995)
+- Remove derived `PartialOrd`/`Ord` from `block::Header`; implement lexicographic `Ord` [#6989](https://github.com/rust-bitcoin/rust-bitcoin/pull/6989)
+- Reject P2SH-wrapped SegWit v1+ programs in `ScriptHash::from_script` and related APIs [#6957](https://github.com/rust-bitcoin/rust-bitcoin/pull/6957)
+- Fix coinbase `ntxid` to use `txid` instead of zeroed-`script_sig` hash [#6958](https://github.com/rust-bitcoin/rust-bitcoin/pull/6958)
+- Fix aggregate size/weight bounds during decoding to prevent memory exhaustion [#6920](https://github.com/rust-bitcoin/rust-bitcoin/pull/6920)
+- Fix serde `size_hint` sanitization to prevent OOM from untrusted input [#6919](https://github.com/rust-bitcoin/rust-bitcoin/pull/6919)
+- Fix `Witness::get` index overflow [#6879](https://github.com/rust-bitcoin/rust-bitcoin/pull/6879)
+- Fix `Witness` inconsistencies when stack contains an oversized item [#6915](https://github.com/rust-bitcoin/rust-bitcoin/pull/6915)
+- Fix `OutPoint` serde vout endianness in sequence visitor [#6880](https://github.com/rust-bitcoin/rust-bitcoin/pull/6880)
+- Fix hash serde error message to include the expected byte count [#7009](https://github.com/rust-bitcoin/rust-bitcoin/pull/7009)
+- Make `ScriptHash` and `WScriptHash` `no-alloc` [#6711](https://github.com/rust-bitcoin/rust-bitcoin/pull/6711)
+- Fix witness commitment check (BIP-141) [#6250](https://github.com/rust-bitcoin/rust-bitcoin/pull/6250)
+- Add serde impls for `WitnessVersion` [#6644](https://github.com/rust-bitcoin/rust-bitcoin/pull/6644)
+- Replace Block `PartialEq`/`Eq` derive with manual impl [#6623](https://github.com/rust-bitcoin/rust-bitcoin/pull/6623)
+- Add `fmt` traits for `WitnessVersion` [#6621](https://github.com/rust-bitcoin/rust-bitcoin/pull/6621)
+- Add `Hash` derive to `Opcode` [#6622](https://github.com/rust-bitcoin/rust-bitcoin/pull/6622)
+- Make `Witness` `FromIterator` infallible [#6554](https://github.com/rust-bitcoin/rust-bitcoin/pull/6554)
+- Add `Extend` impl to `Witness` [#6561](https://github.com/rust-bitcoin/rust-bitcoin/pull/6561)
+- Drop `WitnessCommitment::GENESIS_PREVIOUS_BLOCK_HASH` [#6584](https://github.com/rust-bitcoin/rust-bitcoin/pull/6584)
+- Add `Debug` impl to `witness::Iter` [#6562](https://github.com/rust-bitcoin/rust-bitcoin/pull/6562)
+- Depend on `units 0.7.0`
+- Depend on `consensus-encoding 1.3.0`
+
+# 0.103.1 - 2026-08-06
+
+**YANKED**
+
+- Explicitly depend on `consensus-encoding 1.1.0`
+
+# [0.103.0] - 2026-07-14
+
+- Move `script_hash` and `wscript_hash` to primitives [#6504](https://github.com/rust-bitcoin/rust-bitcoin/pull/6504)
+- Move `builder` script functions to primitives [#6514](https://github.com/rust-bitcoin/rust-bitcoin/pull/6514)
+- script: make `new_p2wsh` available on hashable scripts [#6498](https://github.com/rust-bitcoin/rust-bitcoin/pull/6498)
+- hashes: Introduce `drain_to_hash` and `encode_to_hash` [#6456](https://github.com/rust-bitcoin/rust-bitcoin/pull/6456)
+- Implement `ExactSizeEncoder` for `WitnessEncoder` [#6428](https://github.com/rust-bitcoin/rust-bitcoin/pull/6428)
+- Adjust `Arbitrary` impls to enforce invariants from decoders [#6407](https://github.com/rust-bitcoin/rust-bitcoin/pull/6407)
+- Seal the `Tag` trait [#6403](https://github.com/rust-bitcoin/rust-bitcoin/pull/6403)
+- Move `serde_as_consensus` to `consensus_encoding` [#6395](https://github.com/rust-bitcoin/rust-bitcoin/pull/6395)
+- Move some script functions to `primitives` [#6342](https://github.com/rust-bitcoin/rust-bitcoin/pull/6342)
+- Replace `HexPrimitive` decoding with `consensus_encoding` [#6330](https://github.com/rust-bitcoin/rust-bitcoin/pull/6330)
+- Move `Builder` to `primitives` [#6313](https://github.com/rust-bitcoin/rust-bitcoin/pull/6313)
+- Move `WitnessVersion` to `primitives` [#6307](https://github.com/rust-bitcoin/rust-bitcoin/pull/6307)
+- Move `Opcode` to `primitives` [#6306](https://github.com/rust-bitcoin/rust-bitcoin/pull/6306)
+- Simplify and optimize witness decoder [#6321](https://github.com/rust-bitcoin/rust-bitcoin/pull/6321)
+- Remove double allocation from `ScriptBuf::from_hex_prefixed` [#6295](https://github.com/rust-bitcoin/rust-bitcoin/pull/6295)
+- Implement `fmt::LowerHex` and `fmt::UpperHex` for `Witness` [#6316](https://github.com/rust-bitcoin/rust-bitcoin/pull/6316)
+- Avoid allocating claimed size when decoding witness length [#6298](https://github.com/rust-bitcoin/rust-bitcoin/pull/6298)
+- Fix witness commitment check (BIP-141) [#6250](https://github.com/rust-bitcoin/rust-bitcoin/pull/6250)
+- witness: Allocate in `reserve_batch` if `capacity < MIN_VECTOR_ALLOCATE` [#6241](https://github.com/rust-bitcoin/rust-bitcoin/pull/6241)
+- Use optimized `sha256d` for 64-byte in merkle root computation [#5946](https://github.com/rust-bitcoin/rust-bitcoin/pull/5946)
+- Move `PushBytes` and co to `primitives` [#6128](https://github.com/rust-bitcoin/rust-bitcoin/pull/6128)
+- Remove the unstable `hex-conservative` dependency [#6148](https://github.com/rust-bitcoin/rust-bitcoin/pull/6148)
+- Add minimum allocation size [#6198](https://github.com/rust-bitcoin/rust-bitcoin/pull/6198)
+- witness: Allocate in `reserve_batch` if `capacity < MIN_VECTOR_ALLOCATE` [#6241](https://github.com/rust-bitcoin/rust-bitcoin/pull/6241)
+- Add `SignetBlockScript`/`Buf` for signet challenge scripts [#5871](https://github.com/rust-bitcoin/rust-bitcoin/pull/5871)
+- Move script hex parsing functions to `primitives` [#5657](https://github.com/rust-bitcoin/rust-bitcoin/pull/5657)
+- Remove `From<SubError>` for error types [#5855](https://github.com/rust-bitcoin/rust-bitcoin/pull/5855)
+- Do not re-export non-essential hash types [#5891](https://github.com/rust-bitcoin/rust-bitcoin/pull/5891)
+- Re-export `serde` and `arbitrary` when they appear in public API [#5862](https://github.com/rust-bitcoin/rust-bitcoin/pull/5862)
+- Implement stringly traits for `Block` using hex [#5703](https://github.com/rust-bitcoin/rust-bitcoin/pull/5703)
+- Move `TxMerkleNodeDecoder`/`Error` to `merkle_tree` module [#5724](https://github.com/rust-bitcoin/rust-bitcoin/pull/5724)
+- Remove excess allocations from `Witness::from_iter` [#5650](https://github.com/rust-bitcoin/rust-bitcoin/pull/5650)
+- Remove `BlockTime` decoder from root export [#5527](https://github.com/rust-bitcoin/rust-bitcoin/pull/5527)
+- Upgrade to `bitcoin-units 0.5.0` [#6292](https://github.com/rust-bitcoin/rust-bitcoin/pull/6292)
+- Upgrade to `bitcoin_hashes 1.0.0`
+- Upgrade to `consensus-encoding 1.0.0`
+
 ## [0.102.0] - 2026-02-17
 
 It was found that the `1.0.0-rc.x` releases were troublesome because
@@ -117,6 +189,8 @@ Enjoy!
 * Initial release of the `github.com/rust-bitcoin/rust-bitcoin/primitives` crate as
   `bitcoin-primitives`. The name on crates.io was generously transferred to us.
 
-[Unreleased]: https://github.com/rust-bitcoin/rust-bitcoin/compare/bitcoin-primitives-0.102.0...HEAD
+[Unreleased]: https://github.com/rust-bitcoin/rust-bitcoin/compare/bitcoin-primitives-0.104.0...HEAD
+[0.104.0]: https://github.com/rust-bitcoin/rust-bitcoin/compare/primitives-0.103.0...bitcoin-primitives-0.104.0
+[0.103.0]: https://github.com/rust-bitcoin/rust-bitcoin/compare/primitives-0.102.0...bitcoin-primitives-0.103.0
 [0.102.0]: https://github.com/rust-bitcoin/rust-bitcoin/compare/primitives-0.101.0...bitcoin-primitives-0.102.0
 [0.101.0]: https://github.com/rust-bitcoin/rust-bitcoin/compare/primitives-0.100.0...primitives-0.101.0

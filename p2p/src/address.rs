@@ -40,6 +40,9 @@ pub struct Address {
 
 const ONION: [u16; 3] = [0xFD87, 0xD87E, 0xEB43];
 const IPV4_EMBEDDED_IPV6: [u16; 6] = [0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0xFFFF];
+// Internal-in-IPv6 prefix (0xFD + sha256("bitcoin")[0:5]), see
+// [BIP-0155](https://github.com/bitcoin/bips/blob/master/bip-0155.mediawiki).
+const INTERNAL_IN_IPV6: [u16; 3] = [0xFD6B, 0x88C0, 0x8724];
 
 impl Address {
     /// Constructs a new address message for a socket
@@ -67,13 +70,14 @@ impl Address {
         if addr[0..3] == ONION {
             return Err(UnroutableAddressError::TorV2);
         }
-        let ipv6 =
-            Ipv6Addr::new(addr[0], addr[1], addr[2], addr[3], addr[4], addr[5], addr[6], addr[7]);
-        if let Some(ipv4) = ipv6.to_ipv4() {
-            Ok(SocketAddr::V4(SocketAddrV4::new(ipv4, self.port)))
-        } else {
-            Ok(SocketAddr::V6(SocketAddrV6::new(ipv6, self.port, 0, 0)))
-        }
+        let ipv6 = Ipv6Addr::from(*addr);
+        // `to_ipv4_mapped()` converts only IPv4-*mapped* IPv6 addresses (`::ffff:a.b.c.d`, the form
+        // the Bitcoin wire format uses to embed IPv4) and leaves IPv4-compatible addresses such as
+        // `::1` as IPv6, so the public `SocketAddr -> Address -> SocketAddr` round-trip is preserved.
+        ipv6.to_ipv4_mapped().map_or_else(
+            || Ok(SocketAddr::V6(SocketAddrV6::new(ipv6, self.port, 0, 0))),
+            |ipv4| Ok(SocketAddr::V4(SocketAddrV4::new(ipv4, self.port))),
+        )
     }
 }
 
@@ -94,17 +98,20 @@ impl fmt::Debug for Address {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let ipv6 = Ipv6Addr::from(self.address);
 
-        match ipv6.to_ipv4() {
-            Some(addr) => write!(
+        // Mirror `socket_addr`: only an IPv4-mapped IPv6 address is rendered as IPv4, otherwise the
+        // original IPv6 address is shown verbatim (e.g. `::1` stays `::1`, not `0.0.0.1`).
+        if let Some(ipv4) = ipv6.to_ipv4_mapped() {
+            write!(
                 f,
                 "Address {{services: {}, address: {}, port: {}}}",
-                self.services, addr, self.port
-            ),
-            None => write!(
+                self.services, ipv4, self.port
+            )
+        } else {
+            write!(
                 f,
                 "Address {{services: {}, address: {}, port: {}}}",
                 self.services, ipv6, self.port
-            ),
+            )
         }
     }
 }
@@ -492,6 +499,9 @@ crate::decoder_newtype! {
                 if octets[0..6] == IPV4_EMBEDDED_IPV6 {
                     return Err(AddrV2DecoderError::WrappedIpv4);
                 }
+                if octets[0..3] == INTERNAL_IN_IPV6 {
+                    return Err(AddrV2DecoderError::InternalInIpv6);
+                }
                 Ok(AddrV2::Ipv6(Self::ipv6_from_segments(octets)))
             }
             4 => {
@@ -717,6 +727,8 @@ pub mod error {
         WrappedOnionCat,
         /// Wrapped IPV4 sent as IPV6 is invalid.
         WrappedIpv4,
+        /// Internal-in-IPv6 address is invalid.
+        InternalInIpv6,
     }
 
     impl From<Infallible> for AddrV2DecoderError {
@@ -732,6 +744,8 @@ pub mod error {
                 Self::NotCjdns => write!(f, "CJDNS address must start with a reserved byte."),
                 Self::WrappedOnionCat => write!(f, "OnionCat address sent as IPv6 is invalid."),
                 Self::WrappedIpv4 => write!(f, "wrapped IPv4 sent as IPv6 is invalid."),
+                Self::InternalInIpv6 =>
+                    write!(f, "internal-in-IPv6 address sent as IPv6 is invalid."),
             }
         }
     }
@@ -745,6 +759,7 @@ pub mod error {
                 Self::NotCjdns => None,
                 Self::WrappedOnionCat => None,
                 Self::WrappedIpv4 => None,
+                Self::InternalInIpv6 => None,
             }
         }
     }
@@ -776,7 +791,7 @@ pub mod error {
     ///
     /// Addresses like Tor, I2P, and CJDNS use different routing mechanisms
     /// and cannot be represented as standard IP addresses or socket addresses.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     #[non_exhaustive]
     pub enum UnroutableAddressError {
         /// Tor V2 onion address.
@@ -1033,7 +1048,10 @@ impl<'a> Arbitrary<'a> for AddrV2 {
             ))),
             1 => {
                 let mut segments: [u16; 8] = u.arbitrary()?;
-                if segments[0..3] == ONION || segments[0..6] == IPV4_EMBEDDED_IPV6 {
+                if segments[0..3] == ONION
+                    || segments[0..6] == IPV4_EMBEDDED_IPV6
+                    || segments[0..3] == INTERNAL_IN_IPV6
+                {
                     segments[0] ^= 1;
                 }
                 Ok(Self::Ipv6(Ipv6Addr::from(segments)))
@@ -1161,6 +1179,25 @@ mod test {
     }
 
     #[test]
+    fn address_ipv6_loopback_roundtrip() {
+        let socket = SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 8333, 0, 0));
+        let addr = Address::new(&socket, ServiceFlags::NONE);
+        // Public API round-trip: SocketAddr -> Address -> SocketAddr must be stable.
+        assert_eq!(addr.socket_addr().unwrap(), socket);
+        // Debug must reflect the same IPv6 address, not a bogus IPv4 one.
+        assert!(format!("{:?}", addr).contains("::1"));
+        assert!(!format!("{:?}", addr).contains("0.0.0.1"));
+    }
+
+    #[test]
+    fn address_ipv4_mapped_roundtrip() {
+        let socket = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), 8333));
+        let addr = Address::new(&socket, ServiceFlags::NONE);
+        // Real IPv4 addresses are stored as IPv4-mapped IPv6 and must round-trip.
+        assert_eq!(addr.socket_addr().unwrap(), socket);
+    }
+
+    #[test]
     fn onion() {
         let onionaddr = SocketAddr::new(
             IpAddr::V6("FD87:D87E:EB43:edb1:8e4:3588:e546:35ca".parse::<Ipv6Addr>().unwrap()),
@@ -1252,6 +1289,16 @@ mod test {
         let torish = hex!("0210fd87d87eeb430102030405060708090a");
         assert!(encoding::decode_from_slice::<AddrV2>(&torish).is_err());
 
+        // Invalid IPv6, internal-in-IPv6 prefix (BIP155 NET_INTERNAL, see #6924).
+        let internal = hex!("0210fd6b88c0872400040005000600070008");
+        assert!(encoding::decode_from_slice::<AddrV2>(&internal).is_err());
+
+        // Valid IPv6, unique-local address outside the internal-in-IPv6 prefix.
+        let ula_bytes = hex!("0210fc000001000200030004000500060007");
+        let want = AddrV2::Ipv6("fc00:1:2:3:4:5:6:7".parse::<Ipv6Addr>().unwrap());
+        let ip: AddrV2 = encoding::decode_from_slice(&ula_bytes).unwrap();
+        assert_eq!(ip, want);
+
         // Valid TORv3.
         let tor_bytes =
             hex!("042079bcc625184b05194975c28b66b66b0469f7f6556fb1ac3189a79b40dda32f1f");
@@ -1332,6 +1379,13 @@ mod test {
             ]
         );
 
+        assert_eq!(encoding::encode_to_vec(&addresses), raw);
+    }
+
+    #[test]
+    fn addrv2message_unknown_empty_address_roundtrip() {
+        let raw = hex!("010a0000000000000000");
+        let addresses: AddrV2Payload = encoding::decode_from_slice(&raw).unwrap();
         assert_eq!(encoding::encode_to_vec(&addresses), raw);
     }
 

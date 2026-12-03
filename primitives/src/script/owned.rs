@@ -17,11 +17,11 @@ use crate::ScriptPubKeyBuf;
 
 /// An owned, growable script.
 ///
-/// `ScriptBuf` is the most common script type that has the ownership over the contents of the
+/// [`ScriptBuf`] is the most common script type that has the ownership over the contents of the
 /// script. It has a close relationship with its borrowed counterpart, [`Script`].
 ///
 /// Just as other similar types, this implements [`Deref`], so [deref coercions] apply. Also note
-/// that all the safety/validity restrictions that apply to [`Script`] apply to `ScriptBuf` as well.
+/// that all the safety/validity restrictions that apply to [`Script`] apply to [`ScriptBuf`] as well.
 ///
 /// # Hexadecimal strings
 ///
@@ -36,7 +36,7 @@ use crate::ScriptPubKeyBuf;
 ///
 /// # Panics
 ///
-/// `ScriptBuf` is backed by [`Vec`] and inherits its panic behavior. This means that attempting to
+/// [`ScriptBuf`] is backed by [`Vec`] and inherits its panic behavior. This means that attempting to
 /// construct scripts larger than `isize::MAX` bytes will panic.
 #[derive(Clone, PartialOrd, Ord, PartialEq, Eq, Hash)]
 pub struct ScriptBuf<T>(PhantomData<T>, Vec<u8>);
@@ -71,7 +71,7 @@ impl<T> ScriptBuf<T> {
     /// Constructs a new [`ScriptBuf`] from a hex string.
     ///
     /// This is **not** consensus encoding. If your hex string is a consensus encoded script
-    /// then use `ScriptBuf::from_hex_prefixed`.
+    /// then use [`ScriptBuf::from_hex_prefixed`].
     ///
     /// There is no script decoding error path because what ever is in the hex input string is
     /// assumed to be the script. This means if you pass a consensus encoded hex string into this
@@ -104,20 +104,27 @@ impl<T> ScriptBuf<T> {
     #[inline]
     pub fn into_bytes(self) -> Vec<u8> { self.1 }
 
-    /// Converts this `ScriptBuf` into a [boxed](Box) [`Script`].
+    /// Converts this [`ScriptBuf`] into a [boxed](Box) [`Script`].
     ///
     /// This method reallocates if the capacity is greater than length of the script but should not
     /// when they are equal. If you know beforehand that you need to create a script of exact size
-    /// use [`reserve_exact`](Self::reserve_exact) before adding data to the script so that the
-    /// reallocation can be avoided.
-    #[must_use]
+    /// use [`reserve_exact`] before adding data to the script so that the reallocation can be
+    /// avoided.
+    ///
+    /// [`reserve_exact`]: Self::reserve_exact
+    #[must_use = "converting the value without using the result is useless; the only side effect is reallocation"]
     #[inline]
     pub fn into_boxed_script(self) -> Box<Script<T>> {
         Script::from_boxed_bytes(self.into_bytes().into_boxed_slice())
     }
 
     /// Constructs a new empty script with at least the specified capacity.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the new capacity exceeds `isize::MAX` bytes.
     #[inline]
+    #[track_caller]
     pub fn with_capacity(capacity: usize) -> Self { Self::from_bytes(Vec::with_capacity(capacity)) }
 
     /// Pre-allocates at least `additional_len` bytes if needed.
@@ -131,22 +138,26 @@ impl<T> ScriptBuf<T> {
     ///
     /// Panics if the new capacity exceeds `isize::MAX` bytes.
     #[inline]
+    #[track_caller]
     pub fn reserve(&mut self, additional_len: usize) { self.1.reserve(additional_len); }
 
     /// Pre-allocates exactly `additional_len` bytes if needed.
     ///
     /// Unlike `reserve`, this will not deliberately over-allocate to speculatively avoid frequent
     /// allocations. After calling `reserve_exact`, capacity will be greater than or equal to
-    /// `self.len() + additional`. Does nothing if the capacity is already sufficient.
+    /// `self.len() + additional_len`. Does nothing if the capacity is already sufficient.
     ///
     /// Note that the allocator may give the collection more space than it requests. Therefore,
-    /// capacity cannot be relied upon to be precisely minimal. Prefer [`reserve`](Self::reserve)
+    /// capacity cannot be relied upon to be precisely minimal. Prefer [`reserve`]
     /// if future insertions are expected.
     ///
     /// # Panics
     ///
     /// Panics if the new capacity exceeds `isize::MAX` bytes.
+    ///
+    /// [`reserve`]: Self::reserve
     #[inline]
+    #[track_caller]
     pub fn reserve_exact(&mut self, additional_len: usize) { self.1.reserve_exact(additional_len); }
 
     /// Returns the number of **bytes** available for writing without reallocation.
@@ -166,11 +177,11 @@ impl<T> ScriptBuf<T> {
     #[deprecated(since = "1.0.0-rc.0", note = "use `format!(\"{var:x}\")` instead")]
     pub fn to_hex(&self) -> alloc::string::String { alloc::format!("{:x}", self) }
 
-    /// Constructs a new script builder
+    /// Constructs a new script builder.
     pub fn builder() -> Builder<T> { Builder::new() }
 
     /// Adds a single opcode to the script.
-    pub fn push_opcode(&mut self, data: Opcode) { self.as_byte_vec().push(data.to_u8()); }
+    pub fn push_opcode(&mut self, opcode: Opcode) { self.as_byte_vec().push(opcode.to_u8()); }
 
     /// Adds instructions to push some arbitrary data onto the stack.
     ///
@@ -183,6 +194,24 @@ impl<T> ScriptBuf<T> {
     /// If your pushes should be interpreted as numbers, ensure your input does
     /// not have any leading zeros. In particular, the number 0 should be encoded
     /// as an empty string rather than as a single 0 byte.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use bitcoin_primitives::script::ScriptSigBuf;
+    ///
+    /// // 0x01 becomes OP_1, and 0x81 becomes OP_1NEGATE.
+    /// let mut script = ScriptSigBuf::new();
+    /// script.push_slice([0x01u8]);
+    /// script.push_slice([0x81u8]);
+    /// assert_eq!(script.as_bytes(), &[0x51, 0x4f]);
+    ///
+    /// // 0x00 and 0x11 have no numeric opcode, so they are pushed as data.
+    /// let mut script = ScriptSigBuf::new();
+    /// script.push_slice([0x00u8]);
+    /// script.push_slice([0x11u8]);
+    /// assert_eq!(script.as_bytes(), &[0x01, 0x00, 0x01, 0x11]);
+    /// ```
     pub fn push_slice<D: AsRef<PushBytes>>(&mut self, data: D) {
         let bytes = data.as_ref().as_bytes();
         if bytes.len() == 1 {
@@ -207,6 +236,17 @@ impl<T> ScriptBuf<T> {
     /// Standardness rules require push minimality according to [CheckMinimalPush] of core.
     ///
     /// [CheckMinimalPush]: <https://github.com/bitcoin/bitcoin/blob/99a4ddf5ab1b3e514d08b90ad8565827fda7b63b/src/script/script.cpp#L366>
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use bitcoin_primitives::script::ScriptSigBuf;
+    ///
+    /// // Unlike `push_slice`, 0x01 is pushed as raw data, not an opcode.
+    /// let mut non_minimal = ScriptSigBuf::new();
+    /// non_minimal.push_slice_non_minimal([0x01u8]);
+    /// assert_eq!(non_minimal.as_bytes(), &[0x01, 0x01]);
+    /// ```
     pub fn push_slice_non_minimal<D: AsRef<PushBytes>>(&mut self, data: D) {
         let data = data.as_ref();
         self.reserve(Self::reserved_len_for_slice(data.len()));
@@ -226,13 +266,13 @@ impl<T> ScriptBuf<T> {
 
     /// Pretends to convert `&mut ScriptBuf` to `&mut Vec<u8>` so that it can be modified.
     ///
-    /// Note: if the returned value leaks the original `ScriptBuf` will become empty.
+    /// Note: if the returned value leaks the original [`ScriptBuf`] will become empty.
     fn as_byte_vec(&mut self) -> ScriptBufAsVec<'_, T> {
         let vec = core::mem::take(self).into_bytes();
         ScriptBufAsVec(self, vec)
     }
 
-    /// Pushes the slice without reserving
+    /// Pushes the slice without reserving.
     fn push_slice_no_opt(&mut self, data: &PushBytes) {
         let mut this = self.as_byte_vec();
         // Start with a PUSH opcode
@@ -265,11 +305,37 @@ impl<T> ScriptBuf<T> {
 
 impl ScriptPubKeyBuf {
     /// Generates OP_RETURN-type of scriptPubkey for the given data.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use bitcoin_primitives::script::ScriptPubKeyBuf;
+    /// use bitcoin_primitives::{Amount, TxOut};
+    ///
+    /// let script_pubkey = ScriptPubKeyBuf::new_op_return([0x01, 0x02, 0x03]);
+    /// assert_eq!(script_pubkey.as_bytes(), &[0x6a, 0x03, 0x01, 0x02, 0x03]);
+    ///
+    /// // Unspendable, so any amount assigned is burned.
+    /// let _output = TxOut { amount: Amount::ZERO, script_pubkey };
+    /// ```
     pub fn new_op_return<T: AsRef<PushBytes>>(data: T) -> Self {
         Builder::new().push_opcode(OP_RETURN).push_slice(data).into_script()
     }
 
     /// Generates P2SH-type of scriptPubkey with a given hash of the redeem script.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use bitcoin_primitives::script::{RedeemScriptBuf, ScriptHash, ScriptPubKeyBuf};
+    ///
+    /// let redeem_script = RedeemScriptBuf::from_bytes(vec![0x51]);
+    /// let script_pubkey = ScriptPubKeyBuf::new_p2sh(ScriptHash::from_script(&redeem_script)?);
+    ///
+    /// assert!(script_pubkey.is_p2sh());
+    /// # Ok::<_, bitcoin_primitives::script::RedeemScriptError>(())
+    /// ```
+    #[inline]
     pub fn new_p2sh(script_hash: ScriptHash) -> Self {
         Builder::new()
             .push_opcode(OP_HASH160)
@@ -279,6 +345,7 @@ impl ScriptPubKeyBuf {
     }
 
     /// Generates pay to anchor output.
+    #[inline]
     pub fn new_p2a() -> Self {
         super::new_witness_program_unchecked(WitnessVersion::V1, P2A_PROGRAM)
     }
@@ -286,6 +353,18 @@ impl ScriptPubKeyBuf {
 
 impl<T: ScriptHashableTag> ScriptBuf<T> {
     /// Generates a P2WSH witness program script with a given hash of the witness script.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use bitcoin_primitives::script::{ScriptPubKeyBuf, WScriptHash, WitnessScriptBuf};
+    ///
+    /// let witness_script = WitnessScriptBuf::from_bytes(vec![0x51]);
+    /// let script_pubkey = ScriptPubKeyBuf::new_p2wsh(WScriptHash::from_script(&witness_script)?);
+    ///
+    /// assert!(script_pubkey.is_p2wsh());
+    /// # Ok::<_, bitcoin_primitives::script::WitnessScriptSizeError>(())
+    /// ```
     pub fn new_p2wsh(script_hash: WScriptHash) -> Self {
         // script hash is 32 bytes long, so it's safe to use `new_witness_program_unchecked` (Segwitv0)
         super::new_witness_program_unchecked(WitnessVersion::V0, script_hash)
@@ -294,7 +373,7 @@ impl<T: ScriptHashableTag> ScriptBuf<T> {
 
 // Cannot derive due to generics.
 impl<T> Default for ScriptBuf<T> {
-    fn default() -> Self { Self(PhantomData, Vec::new()) }
+    fn default() -> Self { Self::new() }
 }
 
 impl<T> Deref for ScriptBuf<T> {

@@ -2,10 +2,49 @@
 
 //! Bitcoin amounts.
 //!
-//! This module mainly introduces the [`Amount`] and [`SignedAmount`] types.
-//! We refer to the documentation on the types for more information.
+//! This module mainly introduces the [`Amount`] and [`SignedAmount`] types to express the bitcoin
+//! amounts supporting arithmetic, conversions between denominations and other important
+//! operations.
+//!
+//! # The 21M limit
+//!
+//! Since Bitcoin itself is limited to 2 100 000 000 000 000 satoshis (a bit less in practice)
+//! this type also implements the same restriction. While this may be surprising it actually
+//! provides many benefits:
+//!
+//! * Conversions from unsigned to signed are infallible.
+//! * Negation is infallible.
+//! * Absolute value is infallible (though `unsigned_abs` is usually better anyway).
+//! * Conversion to float is lossless.
+//! * Division cannot overflow, so a division error has to be div-by-zero; thus division by
+//!   `NonZeroU64` is completely infallible.
+//! * Infallible conversion to `i64` allows directly storing in SQL databases.
+//! * It's possible to more efficiently sum amounts using SIMD (currently unimplemented in the
+//!   library).
+//! * Subtraction of unsigned amounts producing a signed amount is infallible.
+//! * Conversion to msat is infallible.
+//!
+//! Note that the signed type also restricts the minimum to -21M BTC.
+//!
+//! While it might seem that this comes at a cost of littering the code with range checks it is not
+//! actually that bad because if the limit was not 21M btc it would've still been `u64::MAX` and
+//! require effectively the same kind of handling. This library exposes range checks as if they were
+//! overflow checks, so the calling code looks the same.
+//!
+//! Additionally, whenever an amount enters the program from outside, it already needs to be parsed
+//! or decoded, so the only thing this changes about it is the error type.
+//!
+//! # Numeric operations
+//!
+//! The types implement several arithmetic operations from [`core::ops`].
+//! To prevent errors due to an overflow or division by zero when using these operations, they
+//! return the [`NumOpResult`] type which enforces checked arithmetic. The resulting type itself
+//! implements the traits so you can write code like `a + b + c` and only check the result at the
+//! end.
+//!
+//! [`NumOpResult`]: super::NumOpResult
 
-mod result;
+mod ops;
 mod signed;
 #[cfg(test)]
 mod tests;
@@ -38,8 +77,8 @@ pub use self::{
 pub use self::error::AmountDecoderError;
 #[doc(no_inline)]
 pub use self::error::{
-    BadPositionError, InputTooLargeError, InvalidCharacterError, MissingDenominationError,
-    MissingDigitsError, OutOfRangeError, ParseAmountError, ParseDenominationError, ParseError,
+    BadPositionError, InvalidCharacterError, MissingDenominationError, MissingDigitsError,
+    OutOfRangeError, ParseAmountError, ParseDenominationError, ParseError,
     PossiblyConfusingDenominationError, TooPreciseError, UnknownDenominationError,
 };
 #[doc(inline)]
@@ -50,9 +89,11 @@ pub use self::unsigned::{AmountDecoder, AmountEncoder};
 ///
 /// # Accepted Denominations
 ///
-/// All upper or lower case, excluding SI prefixes c, m and u (or µ) which must be lower case.
-/// - Singular: BTC, cBTC, mBTC, uBTC
+/// All upper or lower case, excluding SI prefixes c and m which must be lower case.
+/// - Singular: BTC, cBTC, mBTC
 /// - Plural or singular: sat, satoshi, bit
+///
+/// We no longer parse "uBTC" and "µBTC". Please use "bits" instead.
 ///
 /// # Note
 ///
@@ -70,7 +111,6 @@ pub use self::unsigned::{AmountDecoder, AmountEncoder};
 ///     ("1 BTC", 100_000_000),
 ///     ("1 cBTC", 1_000_000),
 ///     ("1 mBTC", 100_000),
-///     ("1 uBTC", 100),
 ///     ("1 bit", 100),
 ///     ("1 sat", 1),
 /// ];
@@ -82,22 +122,21 @@ pub use self::unsigned::{AmountDecoder, AmountEncoder};
 /// }
 /// # Ok::<_, amount::OutOfRangeError>(())
 /// ```
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 #[allow(clippy::doc_markdown)]
 pub enum Denomination {
-    /// BTC (1 BTC = 100,000,000 satoshi).
-    Bitcoin,
-    /// cBTC (1 cBTC = 1,000,000 satoshi).
-    CentiBitcoin,
-    /// mBTC (1 mBTC = 100,000 satoshi).
-    MilliBitcoin,
-    /// µBTC (1 µBTC = 100 satoshi).
-    MicroBitcoin,
-    /// bits (bits = µBTC).
-    Bit,
     /// satoshi (1 BTC = 100,000,000 satoshi).
     Satoshi,
+    /// bits (1 bit = 1 µBTC = 100 satoshi).
+    #[doc(alias("MicroBitcoin", "uBTC", "µBTC"))]
+    Bit,
+    /// mBTC (1 mBTC = 100,000 satoshi).
+    MilliBitcoin,
+    /// cBTC (1 cBTC = 1,000,000 satoshi).
+    CentiBitcoin,
+    /// BTC (1 BTC = 100,000,000 satoshi).
+    Bitcoin,
     /// Stops users from casting this enum to an integer.
     // May get removed if one day Rust supports disabling casts natively.
     #[doc(hidden)]
@@ -105,10 +144,10 @@ pub enum Denomination {
 }
 
 impl Denomination {
-    /// Convenience alias for `Denomination::Bitcoin`.
+    /// Convenience alias for [`Denomination::Bitcoin`].
     pub const BTC: Self = Self::Bitcoin;
 
-    /// Convenience alias for `Denomination::Satoshi`.
+    /// Convenience alias for [`Denomination::Satoshi`].
     pub const SAT: Self = Self::Satoshi;
 
     /// The number of decimal places more than a satoshi.
@@ -118,7 +157,6 @@ impl Denomination {
             Self::Bitcoin => -8,
             Self::CentiBitcoin => -6,
             Self::MilliBitcoin => -5,
-            Self::MicroBitcoin => -2,
             Self::Bit => -2,
             Self::Satoshi => 0,
             Self::_DoNotUse(infallible) => match infallible {},
@@ -132,21 +170,19 @@ impl Denomination {
             Self::Bitcoin => "BTC",
             Self::CentiBitcoin => "cBTC",
             Self::MilliBitcoin => "mBTC",
-            Self::MicroBitcoin => "uBTC",
             Self::Bit => "bits",
             Self::Satoshi => "satoshi",
             Self::_DoNotUse(infallible) => match infallible {},
         }
     }
 
-    /// The different `str` forms of denominations that are recognized.
+    /// The different [`str`] forms of denominations that are recognized.
     #[inline]
     fn forms(s: &str) -> Option<Self> {
         match s {
             "BTC" | "btc" => Some(Self::Bitcoin),
             "cBTC" | "cbtc" => Some(Self::CentiBitcoin),
             "mBTC" | "mbtc" => Some(Self::MilliBitcoin),
-            "uBTC" | "ubtc" | "µBTC" | "µbtc" => Some(Self::MicroBitcoin),
             "bit" | "bits" | "BIT" | "BITS" => Some(Self::Bit),
             "SATOSHI" | "satoshi" | "SATOSHIS" | "satoshis" | "SAT" | "sat" | "SATS" | "sats" =>
                 Some(Self::Satoshi),
@@ -156,8 +192,12 @@ impl Denomination {
 }
 
 /// These forms are ambiguous and could have many meanings. For example, M could denote Mega or Milli.
-/// If any of these forms are used, an error type `PossiblyConfusingDenomination` is returned.
-const CONFUSING_FORMS: [&str; 6] = ["CBTC", "Cbtc", "MBTC", "Mbtc", "UBTC", "Ubtc"];
+/// If any of these forms are used, an error type [`PossiblyConfusingDenominationError`] is
+/// returned.
+const CONFUSING_FORMS: [&str; 4] = ["CBTC", "Cbtc", "MBTC", "Mbtc"];
+
+/// Forms of micro-bitcoin, which has been deprecated.
+const MICRO_BITCOIN_FORMS: [&str; 6] = ["uBTC", "ubtc", "µBTC", "µbtc", "UBTC", "Ubtc"];
 
 impl fmt::Display for Denomination {
     #[inline]
@@ -167,29 +207,35 @@ impl fmt::Display for Denomination {
 impl FromStr for Denomination {
     type Err = ParseDenominationError;
 
-    /// Converts from a `str` to a `Denomination`.
+    /// Converts from a [`str`] to a [`Denomination`].
     ///
     /// # Errors
     ///
     /// - [`ParseDenominationError::PossiblyConfusing`]: If the denomination begins with a capital
-    ///   letter that could be confused with centi, milli, or micro-bitcoin.
+    ///   letter that could be confused with centi or milli-bitcoin.
     /// - [`ParseDenominationError::Unknown`]: If an unknown denomination is used.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         use self::ParseDenominationError as E;
 
         if CONFUSING_FORMS.contains(&s) {
-            return Err(E::PossiblyConfusing(PossiblyConfusingDenominationError(s.into())));
-        };
+            return Err(PossiblyConfusingDenominationError(s.into())).map_err(E::PossiblyConfusing);
+        }
 
         let form = Self::forms(s);
 
-        form.ok_or_else(|| E::Unknown(UnknownDenominationError(s.into())))
+        form.ok_or_else(|| UnknownDenominationError {
+            input: s.into(),
+            is_micro_bitcoin: MICRO_BITCOIN_FORMS.contains(&s),
+        })
+        .map_err(E::Unknown)
     }
 }
 
-/// Returns `Some(position)` if the precision is not supported.
+/// Returns [`Some(position)`] if the precision is not supported.
 ///
 /// The position indicates the first digit that is too precise.
+///
+/// [`Some(position)`]: Some
 fn is_too_precise(s: &str, precision: usize) -> Option<usize> {
     match s.find('.') {
         Some(pos) if precision >= pos => Some(0),
@@ -207,34 +253,44 @@ fn is_too_precise(s: &str, precision: usize) -> Option<usize> {
     }
 }
 
-const INPUT_STRING_LEN_LIMIT: usize = 50;
-
 /// Parses a decimal string in the given denomination into a satoshi value and a
 /// [`bool`] indicator for a negative amount.
 ///
-/// The `bool` is only needed to distinguish -0 from 0.
+/// The [`bool`] is only needed to distinguish -0 from 0.
 #[allow(clippy::too_many_lines)]
 fn parse_signed_to_satoshi(
     mut s: &str,
     denom: Denomination,
 ) -> Result<(bool, SignedAmount), InnerParseError> {
-    if s.is_empty() {
-        return Err(InnerParseError::MissingDigits(MissingDigitsError {
-            kind: MissingDigitsKind::Empty,
-        }));
+    /// The previously parsed character, used to validate the position of underscores.
+    #[derive(Clone, Copy)]
+    enum PrevChar {
+        Digit,
+        Underscore,
+        Dot,
     }
-    if s.len() > INPUT_STRING_LEN_LIMIT {
-        return Err(InnerParseError::InputTooLarge(s.len()));
+
+    if s.is_empty() {
+        return Err(MissingDigitsError { kind: MissingDigitsKind::Empty })
+            .map_err(InnerParseError::MissingDigits);
     }
 
     let is_negative = s.starts_with('-');
     if is_negative {
         if s.len() == 1 {
-            return Err(InnerParseError::MissingDigits(MissingDigitsError {
-                kind: MissingDigitsKind::OnlyMinusSign,
-            }));
+            return Err(MissingDigitsError { kind: MissingDigitsKind::OnlyMinusSign })
+                .map_err(InnerParseError::MissingDigits);
         }
         s = &s[1..];
+    }
+
+    // Inputs of `.` and `-.` are invalid.
+    // `-.` is reassigned above to `.` with `is_negative = true`.
+    if s == "." {
+        return Err(MissingDigitsError {
+            kind: MissingDigitsKind::OnlyDot { with_minus_sign: is_negative },
+        })
+        .map_err(InnerParseError::MissingDigits);
     }
 
     let max_decimals = {
@@ -251,9 +307,10 @@ fn parse_signed_to_satoshi(
                 match s.parse::<i64>() {
                     Ok(0) => return Ok((is_negative, SignedAmount::ZERO)),
                     _ =>
-                        return Err(InnerParseError::TooPrecise(TooPreciseError {
+                        return Err(TooPreciseError {
                             position: position + usize::from(is_negative),
-                        })),
+                        })
+                        .map_err(InnerParseError::TooPrecise),
                 }
             }
             s = &s[0..s.find('.').unwrap_or(s.len()) - last_n];
@@ -264,12 +321,26 @@ fn parse_signed_to_satoshi(
     };
 
     let mut decimals = None;
-    // The number of consecutive underscores
-    let mut underscores = None;
+    let mut prev_char: Option<PrevChar> = None;
     let mut value: i64 = 0; // as satoshis
     for (i, c) in s.char_indices() {
-        match c {
-            '0'..='9' => {
+        match (c, prev_char) {
+            // More than one decimal dot is invalid.
+            ('.', _) if decimals.is_some() =>
+                return Err(InvalidCharacterError {
+                    invalid_char: '.',
+                    position: i + usize::from(is_negative),
+                })
+                .map_err(InnerParseError::InvalidCharacter),
+            // Underscores immediately before the decimal separator are invalid.
+            ('.', Some(PrevChar::Underscore)) =>
+                return Err(BadPositionError {
+                    char: '_',
+                    position: (i - 1) + usize::from(is_negative),
+                })
+                .map_err(InnerParseError::BadPosition),
+            // A valid digit.
+            ('0'..='9', _) => {
                 // Do `value = 10 * value + digit`, catching overflows.
                 match 10_i64.checked_mul(value) {
                     None => return Err(InnerParseError::Overflow { is_negative }),
@@ -283,46 +354,41 @@ fn parse_signed_to_satoshi(
                     None => None,
                     Some(d) if d < max_decimals => Some(d + 1),
                     _ =>
-                        return Err(InnerParseError::TooPrecise(TooPreciseError {
-                            position: i + usize::from(is_negative),
-                        })),
+                        return Err(TooPreciseError { position: i + usize::from(is_negative) })
+                            .map_err(InnerParseError::TooPrecise),
                 };
-                underscores = None;
+                prev_char = Some(PrevChar::Digit);
             }
-            '_' if i == 0 =>
-            // Leading underscore
-                return Err(InnerParseError::BadPosition(BadPositionError {
-                    char: '_',
-                    position: i + usize::from(is_negative),
-                })),
-            '_' => match underscores {
-                None => underscores = Some(1),
-                // Consecutive underscores
-                _ =>
-                    return Err(InnerParseError::BadPosition(BadPositionError {
-                        char: '_',
-                        position: i + usize::from(is_negative),
-                    })),
-            },
-            '.' => match decimals {
-                None if max_decimals <= 0 => break,
-                None => {
-                    decimals = Some(0);
-                    underscores = None;
-                }
-                // Double decimal dot.
-                _ =>
-                    return Err(InnerParseError::InvalidCharacter(InvalidCharacterError {
-                        invalid_char: '.',
-                        position: i + usize::from(is_negative),
-                    })),
-            },
-            c =>
-                return Err(InnerParseError::InvalidCharacter(InvalidCharacterError {
+            // A valid underscore must follow a digit.
+            ('_', Some(PrevChar::Digit)) => prev_char = Some(PrevChar::Underscore),
+            // Underscores not after a digit, i.e. '._', '__' and leading '_', are invalid.
+            ('_', _) =>
+                return Err(BadPositionError { char: '_', position: i + usize::from(is_negative) })
+                    .map_err(InnerParseError::BadPosition),
+            // A decimal dot with a denomination that does not allow decimals is invalid.
+            ('.', _) if decimals.is_none() && max_decimals <= 0 => break,
+            // A valid decimal dot.
+            ('.', _) if decimals.is_none() => {
+                decimals = Some(0);
+                prev_char = Some(PrevChar::Dot);
+            }
+            // Any character that does not match an above digit, dot or underscore arm is invalid.
+            (c, _) =>
+                return Err(InvalidCharacterError {
                     invalid_char: c,
                     position: i + usize::from(is_negative),
-                })),
+                })
+                .map_err(InnerParseError::InvalidCharacter),
         }
+    }
+
+    // The last character must not be an underscore.
+    if matches!(prev_char, Some(PrevChar::Underscore)) {
+        return Err(BadPositionError {
+            char: '_',
+            position: (s.len() - 1) + usize::from(is_negative),
+        })
+        .map_err(InnerParseError::BadPosition);
     }
 
     // Decimally shift left by `max_decimals - decimals`.
@@ -347,12 +413,12 @@ enum InnerParseError {
     Overflow { is_negative: bool },
     TooPrecise(TooPreciseError),
     MissingDigits(MissingDigitsError),
-    InputTooLarge(usize),
     InvalidCharacter(InvalidCharacterError),
     BadPosition(BadPositionError),
 }
 
 impl From<Infallible> for InnerParseError {
+    #[inline]
     fn from(never: Infallible) -> Self { match never {} }
 }
 
@@ -367,8 +433,6 @@ impl InnerParseError {
                 })),
             Self::TooPrecise(e) => ParseAmountError(ParseAmountErrorInner::TooPrecise(e)),
             Self::MissingDigits(e) => ParseAmountError(ParseAmountErrorInner::MissingDigits(e)),
-            Self::InputTooLarge(len) =>
-                ParseAmountError(ParseAmountErrorInner::InputTooLarge(InputTooLargeError { len })),
             Self::InvalidCharacter(e) =>
                 ParseAmountError(ParseAmountErrorInner::InvalidCharacter(e)),
             Self::BadPosition(e) => ParseAmountError(ParseAmountErrorInner::BadPosition(e)),
@@ -382,13 +446,15 @@ fn split_amount_and_denomination(s: &str) -> Result<(&str, Denomination), ParseE
     } else {
         let i = s
             .find(|c: char| c.is_alphabetic())
-            .ok_or(ParseError(ParseErrorInner::MissingDenomination(MissingDenominationError)))?;
+            .ok_or(MissingDenominationError)
+            .map_err(ParseErrorInner::MissingDenomination)
+            .map_err(ParseError)?;
         (i, i)
     };
-    Ok((&s[..i], s[j..].parse().map_err(|e| ParseError(ParseErrorInner::Denomination(e)))?))
+    Ok((&s[..i], s[j..].parse().map_err(ParseErrorInner::Denomination).map_err(ParseError)?))
 }
 
-/// Options given by `fmt::Formatter`
+/// Options given by [`fmt::Formatter`]
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 struct FormatOptions {
     fill: char,
@@ -578,8 +644,7 @@ fn fmt_satoshi_in(
 /// * Dynamically-selected denomination - show in sats if less than 1 BTC.
 ///
 /// However, this can still be combined with [`fmt::Formatter`] options to precisely control zeros,
-/// padding, alignment... The formatting works like floats from `core` but note that precision will
-/// **never** be lossy - that means no rounding.
+/// padding, alignment... The formatting works like floats from `core`.
 ///
 /// Note: This implementation is currently **unstable**. The only thing that we can promise is that
 /// unless the precision is changed, this will display an accurate, human-readable number, and the
@@ -597,7 +662,9 @@ pub struct Display {
 }
 
 impl Display {
-    /// Makes subsequent calls to `Display::fmt` display denomination.
+    /// Makes subsequent calls to [`Display::fmt`] display denomination.
+    ///
+    /// [`Display::fmt`]: fmt::Display::fmt
     #[inline]
     #[must_use]
     pub fn show_denomination(mut self) -> Self {
@@ -637,14 +704,14 @@ enum DisplayStyle {
 
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for Denomination {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
-        let choice = u.int_in_range(0..=5)?;
+        let choice = u.int_in_range(0..=4)?;
         match choice {
             0 => Ok(Self::Bitcoin),
             1 => Ok(Self::CentiBitcoin),
             2 => Ok(Self::MilliBitcoin),
-            3 => Ok(Self::MicroBitcoin),
-            4 => Ok(Self::Bit),
+            3 => Ok(Self::Bit),
             _ => Ok(Self::Satoshi),
         }
     }

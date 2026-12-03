@@ -22,17 +22,13 @@ mod encapsulate {
 
     /// A signed amount.
     ///
-    /// The [`SignedAmount`] type can be used to express Bitcoin amounts that support arithmetic and
+    /// The [`SignedAmount`] type can be used to express bitcoin amounts that support arithmetic and
     /// conversion to various denominations. The [`SignedAmount`] type does not implement [`serde`]
     /// traits but we do provide modules for serializing as satoshis or bitcoin.
     ///
-    /// **Warning!**
-    ///
-    /// This type implements several arithmetic operations from [`core::ops`].
-    /// To prevent errors due to an overflow when using these operations,
-    /// it is advised to instead use the checked arithmetic methods whose names
-    /// start with `checked_`. The operations from [`core::ops`] that [`SignedAmount`]
-    /// implements will panic when an overflow occurs.
+    /// The type is limited to 21 million bitcoins and provides a convenient way to handle
+    /// arithmetic errors. See the [module documentation](crate::amount) for rationale and further
+    /// guidance.
     ///
     /// # Examples
     ///
@@ -49,11 +45,14 @@ mod encapsulate {
     /// }
     /// # }
     /// ```
+    ///
+    /// [`NumOpResult`]: crate::result::NumOpResult
     #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
     pub struct SignedAmount(i64);
 
     impl SignedAmount {
         /// The maximum value of an amount.
+        #[doc(alias = "MAX_MONEY")]
         pub const MAX: Self = Self(21_000_000 * 100_000_000);
 
         /// The minimum value of an amount.
@@ -74,7 +73,7 @@ mod encapsulate {
         ///
         /// # Errors
         ///
-        /// If `satoshi` is outside of valid range (see [`Self::MAX_MONEY`]).
+        /// If `satoshi` is outside of valid range (see [`Self::MAX`]).
         ///
         /// # Examples
         ///
@@ -89,7 +88,7 @@ mod encapsulate {
         pub const fn from_sat(satoshi: i64) -> Result<Self, OutOfRangeError> {
             if satoshi < Self::MIN.to_sat() {
                 Err(OutOfRangeError { is_signed: true, is_greater_than_max: false })
-            } else if satoshi > Self::MAX_MONEY.to_sat() {
+            } else if satoshi > Self::MAX.to_sat() {
                 Err(OutOfRangeError { is_signed: true, is_greater_than_max: true })
             } else {
                 Ok(Self(satoshi))
@@ -114,8 +113,21 @@ impl SignedAmount {
     /// Exactly fifty bitcoin.
     pub const FIFTY_BTC: Self = Self::from_btc_i16(50);
 
-    /// The maximum value allowed as an amount. Useful for sanity checking.
-    pub const MAX_MONEY: Self = Self::MAX;
+    /// Gets the number of millisatoshis in this [`SignedAmount`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use bitcoin_units::SignedAmount;
+    /// assert_eq!(SignedAmount::ONE_BTC.to_msat(), 100_000_000_000);
+    /// ```
+    #[inline]
+    pub const fn to_msat(self) -> i64 {
+        // Proof that overflow is impossible
+        const _: () = assert!(SignedAmount::MAX.to_sat().checked_mul(1000).is_some());
+        const _: () = assert!(SignedAmount::MIN.to_sat().checked_mul(1000).is_some());
+        self.to_sat() * 1000
+    }
 
     /// Constructs a new [`SignedAmount`] with satoshi precision and the given number of satoshis.
     ///
@@ -131,22 +143,20 @@ impl SignedAmount {
         }
     }
 
-    /// Construct a [`SignedAmount`] value from a `u64` satoshi value.
+    /// Constructs a [`SignedAmount`] value from a `u64` satoshi value.
     ///
     /// # Errors
     ///
-    /// Returns an [`OutOfRangeError`] if the satoshi value > [`Self::MAX_MONEY`].
+    /// Returns an [`OutOfRangeError`] if the satoshi value > [`Self::MAX`].
     #[inline]
     #[allow(clippy::missing_panics_doc)]
     fn from_sat_u64(satoshi: u64) -> Result<Self, ParseAmountError> {
-        // u64 -> i64 only fails if value is greater than i64::MAX, which is also > Self::MAX_MONEY.
-        let amount = i64::try_from(satoshi).map_err(|_| {
-            ParseAmountError(ParseAmountErrorInner::OutOfRange(OutOfRangeError {
-                is_signed: true,
-                is_greater_than_max: true,
-            }))
-        })?;
-        Self::from_sat(amount).map_err(|e| ParseAmountError(ParseAmountErrorInner::OutOfRange(e)))
+        // u64 -> i64 only fails if value is greater than i64::MAX, which is also > Self::MAX.
+        let amount = i64::try_from(satoshi)
+            .map_err(|_| OutOfRangeError { is_signed: true, is_greater_than_max: true })
+            .map_err(ParseAmountErrorInner::OutOfRange)
+            .map_err(ParseAmountError)?;
+        Self::from_sat(amount).map_err(ParseAmountErrorInner::OutOfRange).map_err(ParseAmountError)
     }
 
     /// Converts from a value expressing a decimal number of bitcoin to a [`SignedAmount`].
@@ -155,7 +165,9 @@ impl SignedAmount {
     ///
     /// If the amount is too big (positive or negative) or too precise.
     ///
-    /// Please be aware of the risk of using floating-point numbers.
+    /// **Warning:** due to precision loss, using floats for financial operations is generally not
+    /// recommended. It can be avoided by using an integer number of satoshis or string-encoded
+    /// btc in APIs that require it.
     ///
     /// # Examples
     ///
@@ -227,12 +239,14 @@ impl SignedAmount {
     #[inline]
     pub fn from_str_with_denomination(s: &str) -> Result<Self, ParseError> {
         let (amt, denom) = split_amount_and_denomination(s)?;
-        Self::from_str_in(amt, denom).map_err(|e| ParseError(ParseErrorInner::Amount(e)))
+        Self::from_str_in(amt, denom).map_err(ParseErrorInner::Amount).map_err(ParseError)
     }
 
     /// Expresses this [`SignedAmount`] as a floating-point value in the given [`Denomination`].
     ///
-    /// Please be aware of the risk of using floating-point numbers.
+    /// **Warning:** due to precision loss, using floats for financial operations is generally not
+    /// recommended. It can be avoided by using an integer number of satoshis or string-encoded
+    /// btc in APIs that require it.
     ///
     /// # Examples
     ///
@@ -249,7 +263,7 @@ impl SignedAmount {
         self.to_string_in(denom).parse::<f64>().unwrap()
     }
 
-    /// Constructs a new `SignedAmount` from a prefixed hex string.
+    /// Constructs a new [`SignedAmount`] from a prefixed hex string.
     ///
     /// This can only parse an unsigned quantity.
     ///
@@ -260,11 +274,12 @@ impl SignedAmount {
     #[inline]
     pub fn from_sat_hex(s: &str) -> Result<Self, ParseAmountError> {
         let amount = parse_int::hex_u64_prefixed(s)
-            .map_err(|e| ParseAmountError(ParseAmountErrorInner::PrefixedHex(e)))?;
+            .map_err(ParseAmountErrorInner::PrefixedHex)
+            .map_err(ParseAmountError)?;
         Self::from_sat_u64(amount)
     }
 
-    /// Constructs a new `SignedAmount` from an unprefixed hex string.
+    /// Constructs a new [`SignedAmount`] from an unprefixed hex string.
     ///
     /// This can only parse an unsigned quantity.
     ///
@@ -275,13 +290,16 @@ impl SignedAmount {
     #[inline]
     pub fn from_sat_unprefixed_hex(s: &str) -> Result<Self, ParseAmountError> {
         let amount = parse_int::hex_u64_unprefixed(s)
-            .map_err(|e| ParseAmountError(ParseAmountErrorInner::UnprefixedHex(e)))?;
+            .map_err(ParseAmountErrorInner::UnprefixedHex)
+            .map_err(ParseAmountError)?;
         Self::from_sat_u64(amount)
     }
 
-    /// Expresses this [`SignedAmount`] as a floating-point value in Bitcoin.
+    /// Expresses this [`SignedAmount`] as a floating-point value in bitcoin.
     ///
-    /// Please be aware of the risk of using floating-point numbers.
+    /// **Warning:** due to precision loss, using floats for financial operations is generally not
+    /// recommended. It can be avoided by using an integer number of satoshis or string-encoded
+    /// btc in APIs that require it.
     ///
     /// # Examples
     ///
@@ -297,11 +315,13 @@ impl SignedAmount {
 
     /// Constructs a [`SignedAmount`] from floating-point notation in the given [`Denomination`].
     ///
+    /// **Warning:** due to precision loss, using floats for financial operations is generally not
+    /// recommended. It can be avoided by using an integer number of satoshis or string-encoded btc
+    /// in APIs that require it.
+    ///
     /// # Errors
     ///
     /// If the amount is too big (positive or negative) or too precise.
-    ///
-    /// Please be aware of the risk of using floating-point numbers.
     #[inline]
     #[cfg(feature = "alloc")]
     pub fn from_float_in(value: f64, denom: Denomination) -> Result<Self, ParseAmountError> {
@@ -434,14 +454,9 @@ impl SignedAmount {
     #[inline]
     #[must_use]
     pub const fn checked_add(self, rhs: Self) -> Option<Self> {
-        // No `map()` in const context.
-        match self.to_sat().checked_add(rhs.to_sat()) {
-            Some(res) => match Self::from_sat(res) {
-                Ok(amount) => Some(amount),
-                Err(_) => None,
-            },
-            None => None,
-        }
+        let Some(sat) = self.to_sat().checked_add(rhs.to_sat()) else { return None };
+        let Ok(amount) = Self::from_sat(sat) else { return None };
+        Some(amount)
     }
 
     /// Checked subtraction.
@@ -451,14 +466,9 @@ impl SignedAmount {
     #[inline]
     #[must_use]
     pub const fn checked_sub(self, rhs: Self) -> Option<Self> {
-        // No `map()` in const context.
-        match self.to_sat().checked_sub(rhs.to_sat()) {
-            Some(res) => match Self::from_sat(res) {
-                Ok(amount) => Some(amount),
-                Err(_) => None,
-            },
-            None => None,
-        }
+        let Some(sat) = self.to_sat().checked_sub(rhs.to_sat()) else { return None };
+        let Ok(amount) = Self::from_sat(sat) else { return None };
+        Some(amount)
     }
 
     /// Checked multiplication.
@@ -468,48 +478,34 @@ impl SignedAmount {
     #[inline]
     #[must_use]
     pub const fn checked_mul(self, rhs: i64) -> Option<Self> {
-        // No `map()` in const context.
-        match self.to_sat().checked_mul(rhs) {
-            Some(res) => match Self::from_sat(res) {
-                Ok(amount) => Some(amount),
-                Err(_) => None,
-            },
-            None => None,
-        }
+        let Some(sat) = self.to_sat().checked_mul(rhs) else { return None };
+        let Ok(amount) = Self::from_sat(sat) else { return None };
+        Some(amount)
     }
 
     /// Checked integer division.
     ///
     /// Be aware that integer division loses the remainder if no exact division can be made.
     ///
-    /// Returns [`None`] if overflow occurred.
+    /// Returns [`None`] if `rhs == 0`. Notably, overflow is impossible even when `rhs == -1`
+    /// because `self` is never `i64::MIN`.
     #[inline]
     #[must_use]
     pub const fn checked_div(self, rhs: i64) -> Option<Self> {
-        // No `map()` in const context.
-        match self.to_sat().checked_div(rhs) {
-            Some(res) => match Self::from_sat(res) {
-                Ok(amount) => Some(amount),
-                Err(_) => None, // Unreachable because of checked_div above.
-            },
-            None => None,
-        }
+        let Some(sat) = self.to_sat().checked_div(rhs) else { return None };
+        let Ok(amount) = Self::from_sat(sat) else { return None };
+        Some(amount)
     }
 
     /// Checked remainder.
     ///
-    /// Returns [`None`] if overflow occurred.
+    /// Returns [`None`] if `rhs == 0`.
     #[inline]
     #[must_use]
     pub const fn checked_rem(self, rhs: i64) -> Option<Self> {
-        // No `map()` in const context.
-        match self.to_sat().checked_rem(rhs) {
-            Some(res) => match Self::from_sat(res) {
-                Ok(amount) => Some(amount),
-                Err(_) => None, // Unreachable because of checked_rem above.
-            },
-            None => None,
-        }
+        let Some(sat) = self.to_sat().checked_rem(rhs) else { return None };
+        let Ok(amount) = Self::from_sat(sat) else { return None };
+        Some(amount)
     }
 
     /// Subtraction that doesn't allow negative [`SignedAmount`]s.
@@ -551,13 +547,14 @@ impl default::Default for SignedAmount {
 }
 
 impl fmt::Debug for SignedAmount {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "SignedAmount({} SAT)", self.to_sat())
     }
 }
 
 // No one should depend on a binding contract for Display for this type.
-// Just using Bitcoin denominated string.
+// Just using bitcoin denominated string.
 impl fmt::Display for SignedAmount {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -599,6 +596,7 @@ impl From<Amount> for SignedAmount {
 
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for SignedAmount {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         let sats = u.int_in_range(Self::MIN.to_sat()..=Self::MAX.to_sat())?;
         Ok(Self::from_sat(sats).expect("range is valid"))

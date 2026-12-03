@@ -9,6 +9,8 @@ use core::fmt;
 #[cfg(feature = "std")]
 use std::boxed::Box;
 
+use internals::{write_err, write_err_unchecked_source};
+
 /// The `io` crate error type.
 #[derive(Debug)]
 pub struct Error {
@@ -196,8 +198,12 @@ define_errorkind!(
     WriteZero,
     /// This operation was interrupted.
     Interrupted,
+    /// This operation is unsupported on this platform.
+    Unsupported,
     /// An error returned when an operation could not be completed because an "end of file" was reached prematurely.
     UnexpectedEof,
+    /// An operation could not be completed, because it failed to allocate enough memory.
+    OutOfMemory,
     // Note: Any time we bump the MSRV any new error kinds should be added here!
     /// A custom error that does not fall under any other I/O error kind
     Other
@@ -215,8 +221,8 @@ pub enum ReadError<D> {
 impl<D: fmt::Display> fmt::Display for ReadError<D> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(e) => write!(f, "I/O error: {}", e),
-            Self::Decode(e) => write!(f, "decode error: {}", e),
+            Self::Io(e) => write_err!(f, "I/O error"; e),
+            Self::Decode(e) => write_err_unchecked_source!(f, "decode error"; e),
         }
     }
 }

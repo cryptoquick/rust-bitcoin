@@ -3,15 +3,11 @@ on:   # yamllint disable-line rule:truthy
   push:
     branches:
       - master
-      - 'test-ci/**'
   pull_request:
 
 name: Continuous integration
 
 permissions: {}
-
-env:
-  RBMT_LOG_LEVEL: "progress"
 
 jobs:
   Test:
@@ -19,20 +15,67 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     strategy:
       fail-fast: false
       matrix:
         toolchain: [stable, msrv]
         dep: [minimal, recent]
     steps:
-      # Cleaning up github bloat so that test feature artifacts don't run out of disk.
-      - uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rbmt
+      - name: "Read compiler version"
+        id: rustc
+        run: |
+          version=$(cargo rbmt toolchains --${{ matrix.toolchain }})
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: "Restore dependency artifacts"
+        id: deps-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: test-deps-${{ runner.os }}-rustc-${{ steps.rustc.outputs.version }}-${{ matrix.dep }}-${{ hashFiles(format('Cargo-{0}.lock', matrix.dep)) }}
       - name: "Run tests"
         run: cargo rbmt test --toolchain ${{ matrix.toolchain }} --lock-file ${{ matrix.dep }}
+      - name: "Prune workspace artifacts"
+        id: prune
+        if: github.event_name == 'push' && steps.deps-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          target=$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory)
+          for profile in "$target"/*/ "$target"/*/*/; do
+            [ -f "$profile.cargo-lock" ] || continue
+            for dep_info in "$profile"deps/*.d; do
+              grep -qs '^[^/#]' "$dep_info" || continue
+              hash=${dep_info%.d}
+              hash=${hash##*-}
+              rm -rf "$profile".fingerprint/*-"$hash" "$profile"deps/*-"$hash" "$profile"deps/*-"$hash".*
+            done
+            for build_dir in "$profile"build/*/*/; do
+              build_id=${build_dir%/}
+              build_id=${build_id##*/}
+              grep -qs '^[^/#]' "$build_dir"out/*-"$build_id".d || continue
+              rm -rf "$build_dir"
+            done
+            find "$profile" -maxdepth 1 -type f ! -name .cargo-lock -delete
+            rm -rf "$profile"examples "$profile"incremental
+          done
+          du -sh "$target" ~/.cargo/registry
+      - name: "Save dependency artifacts"
+        if: github.event_name == 'push' && steps.deps-cache.outputs.cache-hit != 'true' && steps.prune.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
 
   Check:
     runs-on: ubuntu-24.04
@@ -41,41 +84,123 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [api, lint, docs, docsrs]
+        task: [lint, docs]
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rbmt
       - name: "Run ${{ matrix.task }}"
         run: cargo rbmt ${{ matrix.task }}
 
+  Generate-API:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # History required for API diff.
+      - uses: ./.github/actions/setup-rbmt
+      - name: "Run API check"
+        id: api_check
+        run: |
+          set +e
+          cargo rbmt api --baseline "$(git merge-base HEAD "origin/${GITHUB_BASE_REF:-$GITHUB_REF_NAME}")"
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+      - name: "Save API diff state"
+        if: github.event_name == 'pull_request'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXIT_CODE: ${{ steps.api_check.outputs.exit_code }}
+        run: |
+          echo "$PR_NUMBER" > api-diff
+          echo "$EXIT_CODE" >> api-diff
+      - name: "Upload API diff state"
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: api-diff
+          path: api-diff
+      # `cargo rbmt api` exits with 0 on no API change, 1 on a tool error, 2 on an API diff and 3
+      # on a private dependency leak. 0 and 2 should pass the job, 1 (error) and 3 (private
+      # dependency leak) should fail.
+      - name: "Fail on private dependency leak"
+        if: steps.api_check.outputs.exit_code != '0' && steps.api_check.outputs.exit_code != '2'
+        run: exit 1
+
   Bench:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-rbmt
-      - name: "Run bench"
-        env:
-          RUSTFLAGS: --cfg=bench
-        run: cargo rbmt run --toolchain nightly -- bench
+      - name: "Check criterion benches"
+        working-directory: benches
+        run: cargo rbmt run --toolchain stable --lockfile existing -- bench -- --test
 
   Prerelease:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0 # History required for version bump detection.
       - uses: ./.github/actions/setup-rbmt
       - name: "Run pre-release checks"
-        run: cargo rbmt prerelease --baseline ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: cargo rbmt prerelease --baseline "$(git merge-base HEAD "origin/${GITHUB_BASE_REF:-$GITHUB_REF_NAME}")"
+
+  Embedded:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rbmt
+      - name: "Set up QEMU"
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-arm
+      - name: "Run bitcoin/embedded"
+        working-directory: bitcoin/embedded
+        run: source ./scripts/env.sh && cargo rbmt run --toolchain nightly --lockfile existing -- run --target thumbv7m-none-eabi
+      - name: "Run hashes/embedded no alloc"
+        working-directory: hashes/embedded
+        run: source ./scripts/env.sh && cargo rbmt run --toolchain nightly --lockfile existing -- run --target thumbv7m-none-eabi
+      - name: "Run hashes/embedded with alloc and no hex"
+        working-directory: hashes/embedded
+        run: source ./scripts/env.sh && cargo rbmt run --toolchain nightly --lockfile existing -- run --target thumbv7m-none-eabi --features=alloc
+      - name: "Run hashes/embedded with alloc and hex"
+        working-directory: hashes/embedded
+        run: source ./scripts/env.sh && cargo rbmt run --toolchain nightly --lockfile existing -- run --target thumbv7m-none-eabi --features=alloc,hex
+
+  Cross:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - s390x-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rbmt
+      - name: "Install cross"
+        run: cargo install cross --locked --git https://github.com/cross-rs/cross --rev 64b5bb4d3d34de062552b9a2093affe77b4ad16a
+      - name: "Run cross test"
+        run: |
+          cp Cargo-recent.lock Cargo.lock
+          cross test --target ${{ matrix.target }} --locked
 
   # Non cargo-rbmt jobs manage their toolchain version directly.
   Prepare:
@@ -86,12 +211,17 @@ jobs:
       nightly_version: ${{ steps.read_toolchain.outputs.nightly_version }}
     steps:
       - name: "Checkout repo"
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: "Read workspace versions"
         id: read_toolchain
-        run: echo "nightly_version=$(cargo metadata --format-version 1 | jq -r '.metadata.rbmt.toolchains.nightly')" >> $GITHUB_OUTPUT
+        # Defining bash shell forces github actions pipefail behavior
+        shell: bash
+        run: |
+          nightly_version=$(cargo metadata --format-version 1 | jq -er '.metadata.rbmt.toolchains.nightly')
+          # To force pipefail on error, assign must be separate
+          echo "nightly_version=$nightly_version" >> "$GITHUB_OUTPUT"
 
   Arch32bit:
     name: Test 32-bit version
@@ -100,11 +230,13 @@ jobs:
       contents: read
     steps:
       - name: "Checkout repo"
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: "Select toolchain"
-        uses: dtolnay/rust-toolchain@5d458579430fc14a04a08a1e7d3694f545e91ce6 # stable
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
       - name: "Add architecture i386 and install dependencies"
         run: |
           sudo dpkg --add-architecture i386
@@ -121,63 +253,6 @@ jobs:
       - name: "Run test on i686"
         run: cargo test --target i686-unknown-linux-gnu
 
-  Cross:
-    name: Cross test - stable toolchain
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        target:
-          - s390x-unknown-linux-gnu
-          - aarch64-unknown-linux-gnu
-    steps:
-      - name: "Checkout repo"
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - name: "Select toolchain"
-        uses: dtolnay/rust-toolchain@5d458579430fc14a04a08a1e7d3694f545e91ce6 # stable
-      - name: "Install target"
-        run: rustup target add ${{ matrix.target }}
-      - name: "Install cross"
-        run: cargo install cross --locked
-      - name: "Run cross test"
-        run: cross test --target ${{ matrix.target }}
-
-  Embedded:
-    name: Embedded - nightly toolchain
-    needs: Prepare
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    env:
-      RUSTFLAGS: "-C link-arg=-Tlink.x"
-      CARGO_TARGET_THUMBV7M_NONE_EABI_RUNNER: "qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic -semihosting-config enable=on,target=native -kernel"
-    steps:
-      - name: "Checkout repo"
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - name: "Set up QEMU"
-        run: sudo apt update && sudo apt install -y qemu-system-arm gcc-arm-none-eabi
-      - name: "Select toolchain"
-        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
-        with:
-          toolchain: ${{ needs.Prepare.outputs.nightly_version }}
-          targets: thumbv7m-none-eabi
-      - name: "Install rust-src"
-        run: rustup component add rust-src
-      - name: "Run bitcoin/embedded"
-        run: cd bitcoin/embedded && cargo run --target thumbv7m-none-eabi
-      - name: "Run hashes/embedded no alloc"
-        run: cd hashes/embedded && cargo run --target thumbv7m-none-eabi
-      - name: "Run hashes/embedded with alloc and no hex"
-        run: cd hashes/embedded && cargo run --target thumbv7m-none-eabi --features=alloc
-      - name: "Run hashes/embedded with alloc and hex"
-        run: cd hashes/embedded && cargo run --target thumbv7m-none-eabi --features=alloc,hex
-
   ASAN:                         # hashes crate only.
     name: ASAN - nightly toolchain
     needs: Prepare
@@ -190,11 +265,11 @@ jobs:
         dep: [recent]
     steps:
       - name: "Checkout repo"
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: "Select toolchain"
-        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: ${{ needs.Prepare.outputs.nightly_version }}
       - name: "Install rust-src"
@@ -211,7 +286,7 @@ jobs:
       contents: read
     steps:
       - name: "Checkout repo"
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: "Build Kani proofs"
@@ -228,11 +303,13 @@ jobs:
       fail-fast: false
     steps:
       - name: "Checkout repo"
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: "Select toolchain"
-        uses: dtolnay/rust-toolchain@5d458579430fc14a04a08a1e7d3694f545e91ce6 # stable
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
       - name: "Run policy script"
         run: ./contrib/check-for-policy-violations.sh
 
@@ -245,11 +322,11 @@ jobs:
       fail-fast: false
     steps:
       - name: "Checkout repo"
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: "Select toolchain"
-        uses: dtolnay/rust-toolchain@5d458579430fc14a04a08a1e7d3694f545e91ce6 # stable
+      # Provides the cargo-rbmt binary scripts expect.
+      - uses: ./.github/actions/setup-rbmt
       - name: "Run primitives API checker script"
         run: |
           contrib/generate-primitives-re-export-test.sh && (cd ./primitives && cargo test --all-features)
@@ -264,11 +341,13 @@ jobs:
       contents: read
     steps:
       - name: "Checkout repo"
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: "Select toolchain"
-        uses: dtolnay/rust-toolchain@5d458579430fc14a04a08a1e7d3694f545e91ce6 # stable
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
       - name: "Check Encode coverage"
         run: ./contrib/check-encodable-coverage.sh
 
@@ -277,17 +356,19 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: "Checkout repo"
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0 # required for full diff context
       - name: "Select toolchain"
-        uses: dtolnay/rust-toolchain@5d458579430fc14a04a08a1e7d3694f545e91ce6 # stable
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
       - name: "Fetch base branch for diff"
         run: git fetch origin master
       - name: "Retrieve relative diff"
         run: git diff origin/master.. -- '*.rs' | tee git.diff
-      - uses: taiki-e/install-action@81ee1d48d9194cdcab880cbdc7d36e87d39874cb # v2.62.45
+      - uses: taiki-e/install-action@26e9283f268b880168bdbd2c545dfcd60ec2c6ab # v2.87.13
         with:
           tool: cargo-mutants
       - run: cargo mutants --no-shuffle --in-diff git.diff

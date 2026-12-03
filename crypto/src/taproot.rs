@@ -63,7 +63,7 @@ impl Signature {
             // per BIP-341: if the sig is 65 bytes long, return Fail if sig[64] = 0x00
             // https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki#taproot-key-path-spending-signature-validation
             if sighash_type == TapSighashType::Default {
-                return Err(SigFromSliceError::SighashType(InvalidSighashTypeError(0)));
+                return Err(InvalidSighashTypeError(0)).map_err(SigFromSliceError::SighashType);
             }
             let signature = secp256k1::schnorr::Signature::from_byte_array(*signature);
             Ok(Self { signature, sighash_type })
@@ -224,7 +224,7 @@ impl SerializedSignature {
     /// Gets the hex representation of this type.
     #[cfg(feature = "hex")]
     #[cfg(feature = "alloc")]
-    #[deprecated(since = "TBD", note = "use `format!(\"{var:x}\")` instead")]
+    #[deprecated(since = "0.4.0", note = "use `format!(\"{var:x}\")` instead")]
     pub fn to_hex(&self) -> String { alloc::format!("{:x}", self) }
 }
 

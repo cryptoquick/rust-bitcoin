@@ -8,7 +8,7 @@ use core::fmt;
 use internals::error::InputString;
 use internals::write_err;
 
-use super::INPUT_STRING_LEN_LIMIT;
+use super::SignedAmount;
 use crate::parse_int::{PrefixedHexError, UnprefixedHexError};
 
 /// Error returned when parsing an amount with denomination fails.
@@ -26,10 +26,12 @@ pub(crate) enum ParseErrorInner {
 }
 
 impl From<Infallible> for ParseError {
+    #[inline]
     fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for ParseError {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self.0 {
             ParseErrorInner::Amount(ref e) => write_err!(f, "invalid amount"; e),
@@ -42,6 +44,7 @@ impl fmt::Display for ParseError {
 
 #[cfg(feature = "std")]
 impl std::error::Error for ParseError {
+    #[inline]
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self.0 {
             ParseErrorInner::Amount(ref e) => Some(e),
@@ -64,8 +67,6 @@ pub(crate) enum ParseAmountErrorInner {
     TooPrecise(TooPreciseError),
     /// A digit was expected but not found.
     MissingDigits(MissingDigitsError),
-    /// Input string was too large.
-    InputTooLarge(InputTooLargeError),
     /// Invalid character in input.
     InvalidCharacter(InvalidCharacterError),
     /// A valid character is in an invalid position.
@@ -77,10 +78,12 @@ pub(crate) enum ParseAmountErrorInner {
 }
 
 impl From<Infallible> for ParseAmountError {
+    #[inline]
     fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for ParseAmountError {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         use ParseAmountErrorInner as E;
 
@@ -88,7 +91,6 @@ impl fmt::Display for ParseAmountError {
             E::OutOfRange(ref error) => write_err!(f, "amount out of range"; error),
             E::TooPrecise(ref error) => write_err!(f, "amount has a too high precision"; error),
             E::MissingDigits(ref error) => write_err!(f, "the input has too few digits"; error),
-            E::InputTooLarge(ref error) => write_err!(f, "the input is too large"; error),
             E::InvalidCharacter(ref error) => {
                 write_err!(f, "invalid character in the input"; error)
             }
@@ -107,7 +109,6 @@ impl std::error::Error for ParseAmountError {
 
         match self.0 {
             E::TooPrecise(ref error) => Some(error),
-            E::InputTooLarge(ref error) => Some(error),
             E::OutOfRange(ref error) => Some(error),
             E::MissingDigits(ref error) => Some(error),
             E::InvalidCharacter(ref error) => Some(error),
@@ -119,31 +120,34 @@ impl std::error::Error for ParseAmountError {
 }
 
 /// Error returned when a parsed amount is too big or too small.
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+#[derive(Debug, Clone, Eq, PartialEq)]
 pub struct OutOfRangeError {
     pub(super) is_signed: bool,
     pub(super) is_greater_than_max: bool,
 }
 
 impl OutOfRangeError {
-    /// Returns the minimum and maximum allowed values for the type that was parsed.
-    ///
-    /// This can be used to give a hint to the user which values are allowed.
-    #[inline]
-    pub fn valid_range(self) -> (i64, u64) {
-        match self.is_signed {
-            true => (i64::MIN, i64::MAX as u64),
-            false => (0, u64::MAX),
+    /// Returns the minimum value of the type that was attempted to be parsed.
+    fn lower_bound(&self) -> SignedAmount {
+        if self.is_signed() {
+            SignedAmount::MIN
+        } else {
+            SignedAmount::ZERO
         }
     }
 
-    /// Returns true if the input value was larger than the maximum allowed value.
-    #[inline]
-    pub fn is_above_max(self) -> bool { self.is_greater_than_max }
+    /// Returns `true` if the type that was attempted to be parsed is signed (`SignedAmount`).
+    ///
+    /// This can be used to hint to users to enter non-negative values specifically.
+    pub fn is_signed(&self) -> bool { self.is_signed }
 
-    /// Returns true if the input value was smaller than the minimum allowed value.
+    /// Returns `true` if the input value was larger than the maximum allowed value.
     #[inline]
-    pub fn is_below_min(self) -> bool { !self.is_greater_than_max }
+    pub fn is_above_max(&self) -> bool { self.is_greater_than_max }
+
+    /// Returns `true` if the input value was smaller than the minimum allowed value.
+    #[inline]
+    pub fn is_below_min(&self) -> bool { !self.is_greater_than_max }
 
     #[cfg(test)]
     #[inline]
@@ -170,15 +174,17 @@ impl OutOfRangeError {
 }
 
 impl From<Infallible> for OutOfRangeError {
+    #[inline]
     fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for OutOfRangeError {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         if self.is_greater_than_max {
-            write!(f, "the amount is greater than {}", self.valid_range().1)
+            write!(f, "the amount is greater than {}", SignedAmount::MAX)
         } else {
-            write!(f, "the amount is less than {}", self.valid_range().0)
+            write!(f, "the amount is less than {}", self.lower_bound())
         }
     }
 }
@@ -199,10 +205,12 @@ pub struct TooPreciseError {
 }
 
 impl From<Infallible> for TooPreciseError {
+    #[inline]
     fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for TooPreciseError {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self.position {
             0 => f.write_str("the amount is less than 1 satoshi but it's not zero"),
@@ -224,51 +232,17 @@ impl std::error::Error for TooPreciseError {
     }
 }
 
-/// Error returned when the input string is too large.
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub struct InputTooLargeError {
-    pub(super) len: usize,
-}
-
-impl From<Infallible> for InputTooLargeError {
-    fn from(never: Infallible) -> Self { match never {} }
-}
-
-impl fmt::Display for InputTooLargeError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self.len - INPUT_STRING_LEN_LIMIT {
-            1 => write!(
-                f,
-                "the input is one character longer than the maximum allowed length ({})",
-                INPUT_STRING_LEN_LIMIT
-            ),
-            n => write!(
-                f,
-                "the input is {} characters longer than the maximum allowed length ({})",
-                n, INPUT_STRING_LEN_LIMIT
-            ),
-        }
-    }
-}
-
-#[cfg(feature = "std")]
-impl std::error::Error for InputTooLargeError {
-    #[inline]
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        let Self { len: _ } = self;
-        None
-    }
-}
-
 /// Error returned when digits were expected in the input but there were none.
 ///
-/// In particular, this is currently returned when the string is empty or only contains the minus sign.
+/// In particular, this is currently returned when the string is empty, only contains the minus
+/// sign, or only contains a dot (for example `"."` or `"-."`).
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct MissingDigitsError {
     pub(super) kind: MissingDigitsKind,
 }
 
 impl From<Infallible> for MissingDigitsError {
+    #[inline]
     fn from(never: Infallible) -> Self { match never {} }
 }
 
@@ -279,6 +253,10 @@ impl fmt::Display for MissingDigitsError {
             MissingDigitsKind::Empty => f.write_str("the input is empty"),
             MissingDigitsKind::OnlyMinusSign =>
                 f.write_str("there are no digits following the minus (-) sign"),
+            MissingDigitsKind::OnlyDot { with_minus_sign: false } =>
+                f.write_str("the input only contains the dot character"),
+            MissingDigitsKind::OnlyDot { with_minus_sign: true } =>
+                f.write_str("the input only contains the minus sign and the dot character"),
         }
     }
 }
@@ -296,6 +274,7 @@ impl std::error::Error for MissingDigitsError {
 pub(super) enum MissingDigitsKind {
     Empty,
     OnlyMinusSign,
+    OnlyDot { with_minus_sign: bool },
 }
 
 /// Error returned when the input contains an invalid character.
@@ -306,10 +285,12 @@ pub struct InvalidCharacterError {
 }
 
 impl From<Infallible> for InvalidCharacterError {
+    #[inline]
     fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for InvalidCharacterError {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self.invalid_char {
             '.' => f.write_str("there is more than one decimal separator (dot) in the input"),
@@ -317,7 +298,8 @@ impl fmt::Display for InvalidCharacterError {
             c => write!(
                 f,
                 "the character '{}' at position {} is not a valid digit",
-                c, self.position
+                c.escape_debug(),
+                self.position
             ),
         }
     }
@@ -340,10 +322,12 @@ pub struct BadPositionError {
 }
 
 impl From<Infallible> for BadPositionError {
+    #[inline]
     fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for BadPositionError {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self.char {
             '_' => match self.position {
@@ -379,10 +363,12 @@ pub enum ParseDenominationError {
 }
 
 impl From<Infallible> for ParseDenominationError {
+    #[inline]
     fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for ParseDenominationError {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match *self {
             Self::Unknown(ref e) => write_err!(f, "denomination parse error"; e),
@@ -408,10 +394,12 @@ impl std::error::Error for ParseDenominationError {
 pub struct MissingDenominationError;
 
 impl From<Infallible> for MissingDenominationError {
+    #[inline]
     fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for MissingDenominationError {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "the input does not contain a denomination")
     }
@@ -429,16 +417,26 @@ impl std::error::Error for MissingDenominationError {
 /// Error returned when parsing an unknown denomination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct UnknownDenominationError(pub(super) InputString);
+pub struct UnknownDenominationError {
+    /// The string that failed to parse.
+    pub(super) input: InputString,
+    /// Whether the input was a micro-bitcoin form, which has been deprecated.
+    pub(super) is_micro_bitcoin: bool,
+}
 
 impl From<Infallible> for UnknownDenominationError {
+    #[inline]
     fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for UnknownDenominationError {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        self.0.unknown_variant("bitcoin denomination", f)
+        self.input.unknown_variant("bitcoin denomination", f)?;
+        if self.is_micro_bitcoin {
+            f.write_str(", micro bitcoin must be expressed as bits")?;
+        }
+        Ok(())
     }
 }
 
@@ -446,7 +444,7 @@ impl fmt::Display for UnknownDenominationError {
 impl std::error::Error for UnknownDenominationError {
     #[inline]
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        let Self(_) = self;
+        let Self { input: _, is_micro_bitcoin: _ } = self;
         None
     }
 }
@@ -457,10 +455,12 @@ impl std::error::Error for UnknownDenominationError {
 pub struct PossiblyConfusingDenominationError(pub(super) InputString);
 
 impl From<Infallible> for PossiblyConfusingDenominationError {
+    #[inline]
     fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for PossiblyConfusingDenominationError {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{}: possibly confusing denomination - we intentionally do not support 'M' and 'P' so as to not confuse mega/milli and peta/pico", self.0.display_cannot_parse("bitcoin denomination"))
     }
@@ -475,7 +475,9 @@ impl std::error::Error for PossiblyConfusingDenominationError {
     }
 }
 
-/// An error consensus decoding an `Amount`.
+/// An error consensus decoding an [`Amount`].
+///
+/// [`Amount`]: super::Amount
 #[cfg(feature = "encoding")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AmountDecoderError(pub(super) AmountDecoderErrorInner);
@@ -488,7 +490,9 @@ impl AmountDecoderError {
         Self(AmountDecoderErrorInner::UnexpectedEof(e))
     }
 
-    /// Constructs an out of range (`Amount::from_sat`) error.
+    /// Constructs an out of range ([`Amount::from_sat`]) error.
+    ///
+    /// [`Amount::from_sat`]: super::Amount::from_sat
     #[inline]
     pub(super) fn out_of_range(e: OutOfRangeError) -> Self {
         Self(AmountDecoderErrorInner::OutOfRange(e))
@@ -506,11 +510,13 @@ pub(super) enum AmountDecoderErrorInner {
 
 #[cfg(feature = "encoding")]
 impl From<Infallible> for AmountDecoderError {
+    #[inline]
     fn from(never: Infallible) -> Self { match never {} }
 }
 
 #[cfg(feature = "encoding")]
 impl fmt::Display for AmountDecoderError {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         use AmountDecoderErrorInner as E;
 
@@ -574,16 +580,6 @@ mod tests {
                 assert!(err.source().is_none());
             };
         }
-
-        // InputTooLargeError
-        // one char too long
-        let long_input = alloc::format!("{} BTC", "1".repeat(51));
-        let e = Amount::from_str(&long_input).unwrap_err();
-        assert_amount_err!(e, InputTooLarge, "error should be InputTooLargeError");
-        // n chars too long
-        let long_input = alloc::format!("{} BTC", "1".repeat(52));
-        let e = Amount::from_str(&long_input).unwrap_err();
-        assert_amount_err!(e, InputTooLarge, "error should be InputTooLargeError");
 
         // InvalidCharacterError
         // invalid character in amount string
@@ -704,5 +700,19 @@ mod tests {
             #[cfg(feature = "std")]
             assert!(e.source().is_some());
         }
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn denomination_error_display_escapes_control_characters() {
+        let e = Denomination::from_str("BTC\nFORGED: privileged action succeeded").unwrap_err();
+        assert!(!e.to_string().chars().any(char::is_control));
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn invalid_character_error_display_escapes_control_characters() {
+        let e = Amount::from_str_in("1\n2", Denomination::Bitcoin).unwrap_err();
+        assert!(!e.to_string().chars().any(char::is_control));
     }
 }

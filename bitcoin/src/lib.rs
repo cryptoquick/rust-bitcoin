@@ -73,6 +73,7 @@ pub extern crate hex;
 pub extern crate io;
 pub extern crate primitives;
 pub extern crate secp256k1;
+pub extern crate taproot_primitives;
 
 #[cfg(feature = "serde")]
 #[macro_use]
@@ -142,10 +143,11 @@ pub use primitives::{
     },
     merkle_tree::{TxMerkleNode, WitnessMerkleNode},
     script::{
-        RedeemScript, RedeemScriptBuf, RedeemScriptTag, ScriptHashableTag, ScriptPubKey,
-        ScriptPubKeyBuf, ScriptPubKeyTag, ScriptSig, ScriptSigBuf, ScriptSigTag, SignetBlockScript,
-        SignetBlockScriptBuf, SignetBlockScriptTag, Tag, TapScript, TapScriptBuf, TapScriptTag,
-        WitnessScript, WitnessScriptBuf, WitnessScriptTag,
+        RedeemScript, RedeemScriptBuf, RedeemScriptTag, ScriptCode, ScriptCodeTag,
+        ScriptHashableTag, ScriptPubKey, ScriptPubKeyBuf, ScriptPubKeyTag, ScriptSig, ScriptSigBuf,
+        ScriptSigTag, SignetBlockScript, SignetBlockScriptBuf, SignetBlockScriptTag, Tag,
+        TapScript, TapScriptBuf, TapScriptTag, TaprootLeaf, TaprootLeafBuf, WitnessScript,
+        WitnessScriptBuf, WitnessScriptTag,
     },
     transaction::{OutPoint, Transaction, TxIn, TxOut, Txid, Version as TransactionVersion, Wtxid},
     witness::Witness,
@@ -181,7 +183,7 @@ pub use key_expression::bip32;
 
 #[doc(inline)]
 pub use crate::{
-    address::{Address, AddressType, KnownHrp},
+    address::{Address, AddressParams, AddressType, KnownHrp},
     bip32::XKeyIdentifier,
     crypto::ecdsa,
     crypto::key::{
@@ -203,6 +205,7 @@ pub use crate::{
     blockdata::opcodes::{self, Opcode},
     blockdata::script::witness_program::{self, WitnessProgram},
     blockdata::script::witness_version::{self, WitnessVersion},
+    blockdata::script::P2wpkhScriptCode,
     // These modules also re-export all the respective `primitives` types.
     blockdata::{block, constants, fee_rate, locktime, script, transaction, weight, witness},
 };
@@ -247,19 +250,18 @@ pub mod amount {
 
     #[doc(no_inline)]
     pub use self::error::{
-        AmountDecoderError, BadPositionError, InputTooLargeError, InvalidCharacterError,
-        MissingDenominationError, MissingDigitsError, OutOfRangeError, ParseAmountError,
-        ParseDenominationError, ParseError, PossiblyConfusingDenominationError, TooPreciseError,
-        UnknownDenominationError,
+        AmountDecoderError, BadPositionError, InvalidCharacterError, MissingDenominationError,
+        MissingDigitsError, OutOfRangeError, ParseAmountError, ParseDenominationError, ParseError,
+        PossiblyConfusingDenominationError, TooPreciseError, UnknownDenominationError,
     };
 
     /// Error types for bitcoin amounts.
     pub mod error {
         pub use units::amount::error::{
-            AmountDecoderError, BadPositionError, InputTooLargeError, InvalidCharacterError,
-            MissingDenominationError, MissingDigitsError, OutOfRangeError, ParseAmountError,
-            ParseDenominationError, ParseError, PossiblyConfusingDenominationError,
-            TooPreciseError, UnknownDenominationError,
+            AmountDecoderError, BadPositionError, InvalidCharacterError, MissingDenominationError,
+            MissingDigitsError, OutOfRangeError, ParseAmountError, ParseDenominationError,
+            ParseError, PossiblyConfusingDenominationError, TooPreciseError,
+            UnknownDenominationError,
         };
     }
 }

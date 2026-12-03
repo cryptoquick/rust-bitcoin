@@ -6,7 +6,9 @@ description = "Criterion benchmarks for rust-bitcoin"
 edition = "2021"
 
 [dependencies]
+base58ck = { path = "../base58" }
 bitcoin = { package = "bitcoin-p2mr-pqc", path = "../bitcoin", default-features = false, features = ["std"] }
+bitcoin_bip158 = { path = "../bip158", package = "bitcoin-bip158" }
 bitcoin_hashes = { path = "../hashes" }
 chacha20-poly1305 = { path = "../chacha20_poly1305" }
 encoding = { package = "bitcoin-consensus-encoding", path = "../consensus_encoding" }
@@ -16,6 +18,14 @@ hex = { package = "hex-conservative", version = "1.1.0" }
 
 [lints.clippy]
 use_self = "warn"
+
+[workspace.metadata.rbmt.toolchains]
+stable = "1.97.1"
+
+[[bench]]
+name = "base58ck"
+path = "base58/base58ck.rs"
+harness = false
 
 [[bench]]
 name = "block"
@@ -40,6 +50,12 @@ harness = false
 [[bench]]
 name = "merkle_tree"
 path = "bitcoin/merkle_tree.rs"
+harness = false
+
+
+[[bench]]
+name = "bip158"
+path = "bip158/basic_filter.rs"
 harness = false
 
 

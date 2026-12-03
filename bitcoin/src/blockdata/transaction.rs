@@ -30,13 +30,11 @@ use crate::witness::Witness;
 use crate::{internal_macros, Amount, FeeRate, Sequence, SignedAmount, ToU64};
 
 #[rustfmt::skip]            // Keep public re-exports separate.
-#[doc(no_inline)]
-pub use primitives::transaction::BlockHashDecoderError;
 #[doc(inline)]
 pub use primitives::transaction::{
-    BlockHashDecoder, Ntxid, OutPoint, OutPointDecoder, OutPointEncoder, Transaction,
+    Ntxid, OutPoint, OutPointDecoder, OutPointEncoder, Transaction,
     TransactionDecoder, TransactionEncoder, TxIn, TxInDecoder, TxInEncoder, TxOut, TxOutDecoder,
-    TxOutEncoder, Txid, Version, VersionDecoder, VersionEncoder, WitnessesEncoder, Wtxid,
+    TxOutEncoder, Txid, Version, VersionDecoder, VersionEncoder, Wtxid,
 };
 
 #[doc(no_inline)]
@@ -90,7 +88,7 @@ const TX_IN_BASE_WEIGHT: Weight =
 internal_macros::define_extension_trait! {
     /// Extension functionality for the [`TxIn`] type.
     pub trait TxInExt impl for TxIn {
-        /// Returns true if this input enables the [`absolute::LockTime`] (aka `nLockTime`) of its
+        /// Returns `true` if this input enables the [`absolute::LockTime`] (aka `nLockTime`) of its
         /// [`Transaction`].
         ///
         /// `nLockTime` is enabled if *any* input enables it. See [`Transaction::is_lock_time_enabled`]
@@ -127,7 +125,7 @@ internal_macros::define_extension_trait! {
         /// Keep in mind that when adding a TxIn to a transaction, the total weight of the transaction
         /// might increase more than `TxIn::segwit_weight`. This happens when:
         /// - the new input added causes the input length `CompactSize` to increase its encoding length
-        /// - the new input is the first segwit input added - this will add an additional 2WU to the
+        /// - the new input is the first SegWit input added - this will add an additional 2WU to the
         ///   transaction weight to take into account the SegWit marker
         ///
         /// # Panics
@@ -305,7 +303,7 @@ pub trait TransactionExt: sealed::Sealed {
     /// the RBF signal: <https://bitcoinops.org/en/newsletters/2022/10/19/#transaction-replacement-option>.
     fn is_explicitly_rbf(&self) -> bool;
 
-    /// Returns true if this [`Transaction`]'s absolute timelock is satisfied at `height`/`time`.
+    /// Returns `true` if this [`Transaction`]'s absolute timelock is satisfied at `height`/`time`.
     ///
     /// # Returns
     ///
@@ -400,7 +398,7 @@ impl TransactionExt for Transaction {
     #[inline]
     fn vsize(&self) -> usize {
         // No overflow because it's computed from data in memory
-        self.weight().to_vbytes_ceil() as usize
+        self.weight().to_vb_ceil() as usize
     }
 
     fn is_explicitly_rbf(&self) -> bool { self.inputs.iter().any(|input| input.sequence.is_rbf()) }
@@ -530,7 +528,7 @@ impl TransactionExtPriv for Transaction {
                 1
             } else if witness_program.is_p2wsh() {
                 // Treat the last item of the witness as the witnessScript
-                witness.last().map(WitnessScript::from_bytes).map(|s| s.count_sigops()).unwrap_or(0)
+                witness.last().map(WitnessScript::from_bytes).map_or(0, |s| s.count_sigops())
             } else {
                 0
             }
@@ -658,7 +656,7 @@ where
             (
                 count + 1,
                 weight + prediction.total_weight().to_wu() as usize,
-                with_witnesses + (prediction.witness_size > 0) as usize,
+                with_witnesses + usize::from(prediction.witness_size > 0),
             )
         });
 
@@ -1185,7 +1183,7 @@ mod tests {
         // will also fail. But these will show you where the failure is so I'll leave them in.
         assert_eq!(realtx.version, Version::ONE);
         assert_eq!(realtx.inputs.len(), 1);
-        // In particular this one is easy to get backward -- in bitcoin hashes are encoded
+        // In particular this one is easy to get backward -- in Bitcoin hashes are encoded
         // as little-endian 256-bit numbers rather than as data strings.
         assert_eq!(
             format!("{:x}", realtx.inputs[0].previous_output.txid),
@@ -1225,7 +1223,7 @@ mod tests {
         // will also fail. But these will show you where the failure is so I'll leave them in.
         assert_eq!(realtx.version, Version::TWO);
         assert_eq!(realtx.inputs.len(), 1);
-        // In particular this one is easy to get backward -- in bitcoin hashes are encoded
+        // In particular this one is easy to get backward -- in Bitcoin hashes are encoded
         // as little-endian 256-bit numbers rather than as data strings.
         assert_eq!(
             format!("{:x}", realtx.inputs[0].previous_output.txid),
@@ -1326,13 +1324,6 @@ mod tests {
     }
 
     #[test]
-    fn huge_witness() {
-        let hex =
-            hex::decode_to_vec(include_str!("../../tests/data/huge_witness.hex").trim()).unwrap();
-        decode_from_slice::<Transaction>(&hex).unwrap();
-    }
-
-    #[test]
     #[cfg(feature = "bitcoinconsensus")]
     #[cfg(feature = "std")]
     fn transaction_verify() {
@@ -1405,7 +1396,7 @@ mod tests {
     #[test]
     fn effective_value_happy_path() {
         let value = "1 cBTC".parse::<Amount>().unwrap();
-        let fee_rate = FeeRate::from_sat_per_kwu(10);
+        let fee_rate = FeeRate::from_sat_per_kwu_u32(10);
         let effective_value = effective_value(fee_rate, InputWeightPrediction::P2WPKH_MAX, value);
 
         // 10 sat/kwu * 272 wu = 3 sats (rounding up)

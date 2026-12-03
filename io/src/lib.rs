@@ -64,9 +64,7 @@ pub type Result<T> = core::result::Result<T, Error>;
 pub trait Read {
     /// Reads bytes from source into `buf`.
     ///
-    /// # Returns
-    ///
-    /// The number of bytes read if successful or an [`Error`] if reading fails.
+    /// Returns the number of bytes read if successful or an [`Error`] if reading fails.
     ///
     /// # Errors
     ///
@@ -107,9 +105,7 @@ pub trait Read {
     ///
     /// Similar to [`std::io::Read::read_to_end`] but with the DOS protection.
     ///
-    /// # Returns
-    ///
-    /// The number of bytes read if successful or an [`Error`] if reading fails.
+    /// Returns the number of bytes read if successful or an [`Error`] if reading fails.
     ///
     /// # Errors
     ///
@@ -153,9 +149,7 @@ impl<R: Read> Take<R> {
     ///
     /// Allocates space in `buf` as needed.
     ///
-    /// # Returns
-    ///
-    /// The number of bytes read if successful or an [`Error`] if reading fails.
+    /// Returns the number of bytes read if successful or an [`Error`] if reading fails.
     ///
     /// # Errors
     ///
@@ -183,6 +177,11 @@ impl<R: Read> Take<R> {
 impl<R: Read> Read for Take<R> {
     #[inline]
     fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+        // Don't call into inner reader at all at EOF because it may still block
+        if self.remaining == 0 {
+            return Ok(0);
+        }
+
         let len = cmp::min(buf.len(), self.remaining.try_into().unwrap_or(buf.len()));
         let read = self.reader.read(&mut buf[..len])?;
         self.remaining -= read.try_into().unwrap_or(self.remaining);
@@ -370,7 +369,7 @@ pub trait Write {
     fn write_all(&mut self, mut buf: &[u8]) -> Result<()> {
         while !buf.is_empty() {
             match self.write(buf) {
-                Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
+                Ok(0) => return Err(ErrorKind::WriteZero.into()),
                 Ok(len) => buf = &buf[len..],
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) => return Err(e),
@@ -663,6 +662,20 @@ mod tests {
 
     use super::*;
 
+    struct ZeroWriter;
+
+    impl Write for ZeroWriter {
+        fn write(&mut self, _: &[u8]) -> Result<usize> { Ok(0) }
+
+        fn flush(&mut self) -> Result<()> { Ok(()) }
+    }
+
+    #[test]
+    fn write_all_returns_write_zero_when_writer_makes_no_progress() {
+        let err = ZeroWriter.write_all(b"bitcoin").unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::WriteZero);
+    }
+
     #[test]
     fn buf_read_fill_and_consume_slice() {
         let data = [0_u8, 1, 2];
@@ -749,6 +762,24 @@ mod tests {
         let read = take.read(&mut buf[0..0]).unwrap();
         assert_eq!(read, 0);
         assert_eq!(buf[0], 0x00); // Check the buffer didn't get touched.
+    }
+
+    #[test]
+    fn exhausted_take_does_not_read_inner_reader() {
+        use crate::Read as _;
+
+        /// A reader that errors on every call, to detect any call into the inner reader.
+        struct ErrorReader;
+
+        impl Read for ErrorReader {
+            fn read(&mut self, _buf: &mut [u8]) -> Result<usize> { Err(ErrorKind::Other.into()) }
+        }
+
+        let mut take = ErrorReader.take(0);
+        let mut buf = [0_u8; 1];
+
+        // A `Take` that has no bytes left must report EOF without calling the inner reader.
+        assert_eq!(take.read(&mut buf).unwrap(), 0);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! The `BlockHash` type.
+//! The [`BlockHash`] type.
 
 use core::convert::Infallible;
 use core::fmt;
@@ -12,7 +12,7 @@ use arbitrary::{Arbitrary, Unstructured};
 use hashes::sha256d;
 use internals::write_err;
 
-/// A bitcoin block hash.
+/// A Bitcoin block hash.
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BlockHash(sha256d::Hash);
 
@@ -64,15 +64,17 @@ crate::decoder_newtype! {
     }
 }
 
-/// An error consensus decoding a `BlockHash`.
+/// An error consensus decoding a [`BlockHash`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockHashDecoderError(encoding::UnexpectedEofError);
 
 impl From<Infallible> for BlockHashDecoderError {
+    #[inline]
     fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for BlockHashDecoderError {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write_err!(f, "block hash decoder error"; self.0)
     }
@@ -80,6 +82,7 @@ impl fmt::Display for BlockHashDecoderError {
 
 #[cfg(feature = "std")]
 impl std::error::Error for BlockHashDecoderError {
+    #[inline]
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
 }
 

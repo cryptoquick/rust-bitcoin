@@ -8,7 +8,7 @@
 //! - Indicating whether a transaction opts-in to [BIP-0125] replace-by-fee.
 //!
 //! Note that transactions spending an output with `OP_CHECKLOCKTIMEVERIFY` MUST NOT use
-//! `Sequence::MAX` for the corresponding input. [BIP-0065]
+//! [`Sequence::MAX`] for the corresponding input. [BIP-0065]
 //!
 //! [BIP-0065]: <https://github.com/bitcoin/bips/blob/master/bip-0065.mediawiki>
 //! [BIP-0068]: <https://github.com/bitcoin/bips/blob/master/bip-0068.mediawiki>
@@ -19,7 +19,7 @@ use core::fmt;
 #[cfg(feature = "arbitrary")]
 use arbitrary::{Arbitrary, Unstructured};
 #[cfg(feature = "serde")]
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::locktime::relative::error::TimeOverflowError;
 use crate::locktime::relative::{self, NumberOf512Seconds};
@@ -32,8 +32,7 @@ pub use self::error::SequenceDecoderError;
 
 /// Bitcoin transaction input sequence number.
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct Sequence(pub u32);
+pub struct Sequence(u32);
 
 impl Sequence {
     /// The maximum allowable sequence number.
@@ -65,7 +64,7 @@ impl Sequence {
     /// The lowest sequence number that does not opt-in for replace-by-fee.
     ///
     /// A transaction is considered to have opted in to replacement of itself
-    /// if any of its inputs have a `Sequence` number less than this value
+    /// if any of its inputs have a [`Sequence`] number less than this value
     /// (Explicit Signalling [BIP-0125]).
     ///
     /// [BIP-0125]: <https://github.com/bitcoin/bips/blob/master/bip-0125.mediawiki>
@@ -103,7 +102,7 @@ impl Sequence {
     #[inline]
     pub fn is_final(self) -> bool { !self.enables_absolute_lock_time() }
 
-    /// Returns true if the transaction opted-in to BIP-0125 replace-by-fee.
+    /// Returns `true` if the transaction opted-in to BIP-0125 replace-by-fee.
     ///
     /// Replace by fee is signaled by the sequence being less than 0xfffffffe which is checked by
     /// this method. Note, this is the highest "non-final" value (see [`Sequence::is_final`]).
@@ -116,7 +115,7 @@ impl Sequence {
 
     /// Returns `true` if the sequence number encodes a block based relative lock-time.
     #[inline]
-    pub fn is_height_locked(self) -> bool {
+    pub fn is_block_count_locked(self) -> bool {
         self.is_relative_lock_time() && (self.0 & Self::LOCK_TYPE_MASK == 0)
     }
 
@@ -126,7 +125,7 @@ impl Sequence {
         self.is_relative_lock_time() && (self.0 & Self::LOCK_TYPE_MASK > 0)
     }
 
-    /// Constructs a new `Sequence` from a prefixed hex string.
+    /// Constructs a new [`Sequence`] from a prefixed hex string.
     ///
     /// # Errors
     ///
@@ -138,7 +137,7 @@ impl Sequence {
         Ok(Self::from_consensus(lock_time))
     }
 
-    /// Constructs a new `Sequence` from an unprefixed hex string.
+    /// Constructs a new [`Sequence`] from an unprefixed hex string.
     ///
     /// # Errors
     ///
@@ -150,9 +149,9 @@ impl Sequence {
         Ok(Self::from_consensus(lock_time))
     }
 
-    /// Constructs a new relative lock-time using block height.
+    /// Constructs a new relative lock-time using a count of blocks.
     #[inline]
-    pub fn from_height(height: u16) -> Self { Self(u32::from(height)) }
+    pub fn from_block_count(count: u16) -> Self { Self(u32::from(count)) }
 
     /// Constructs a new relative lock-time using time intervals where each interval is equivalent
     /// to 512 seconds.
@@ -166,11 +165,10 @@ impl Sequence {
     /// Constructs a new relative lock-time from seconds, converting the seconds into 512 second
     /// interval with floor division.
     ///
-    /// Will return an error if the input cannot be encoded in 16 bits.
-    ///
     /// # Errors
     ///
-    /// Will return an error if `seconds` cannot be encoded in 16 bits. See
+    /// Will return an error if the number of 512-second intervals after rounding down exceeds
+    /// `u16::MAX`, i.e., if `seconds` is greater than 33,554,431. See
     /// [`NumberOf512Seconds::from_seconds_floor`].
     #[inline]
     pub fn from_seconds_floor(seconds: u32) -> Result<Self, TimeOverflowError> {
@@ -181,11 +179,10 @@ impl Sequence {
     /// Constructs a new relative lock-time from seconds, converting the seconds into 512 second
     /// interval with ceiling division.
     ///
-    /// Will return an error if the input cannot be encoded in 16 bits.
-    ///
     /// # Errors
     ///
-    /// Will return an error if `seconds` cannot be encoded in 16 bits. See
+    /// Will return an error if the number of 512-second intervals after rounding up exceeds
+    /// `u16::MAX`, i.e., if `seconds` is greater than 33,553,920. See
     /// [`NumberOf512Seconds::from_seconds_ceil`].
     #[inline]
     pub fn from_seconds_ceil(seconds: u32) -> Result<Self, TimeOverflowError> {
@@ -215,7 +212,7 @@ impl Sequence {
         if self.is_time_locked() {
             Some(LockTime::from(NumberOf512Seconds::from_512_second_intervals(lock_value)))
         } else {
-            Some(LockTime::from(NumberOfBlocks::from(lock_value)))
+            Some(LockTime::from(NumberOfBlocks::from_count(lock_value)))
         }
     }
 
@@ -227,12 +224,6 @@ impl Sequence {
 }
 
 crate::internal_macros::impl_fmt_traits_for_u32_wrapper!(Sequence);
-
-impl Default for Sequence {
-    /// The default value of sequence is 0xffffffff.
-    #[inline]
-    fn default() -> Self { Self::MAX }
-}
 
 impl From<Sequence> for u32 {
     #[inline]
@@ -253,6 +244,28 @@ impl fmt::Debug for Sequence {
 }
 
 parse_int::impl_parse_str_from_int_infallible!(Sequence, u32, from_consensus);
+
+#[cfg(feature = "serde")]
+impl Serialize for Sequence {
+    #[inline]
+    fn serialize<S>(&self, s: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        u32::serialize(&self.to_consensus_u32(), s)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> Deserialize<'de> for Sequence {
+    #[inline]
+    fn deserialize<D>(d: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(Self::from_consensus(u32::deserialize(d)?))
+    }
+}
 
 #[cfg(feature = "encoding")]
 impl encoding::Encode for Sequence {
@@ -303,18 +316,22 @@ pub mod error {
     #[cfg(feature = "encoding")]
     use internals::write_err;
 
-    /// An error consensus decoding a `Sequence`.
+    /// An error consensus decoding a [`Sequence`].
+    ///
+    /// [`Sequence`]: super::Sequence
     #[cfg(feature = "encoding")]
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct SequenceDecoderError(pub(super) encoding::UnexpectedEofError);
 
     #[cfg(feature = "encoding")]
     impl From<Infallible> for SequenceDecoderError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     #[cfg(feature = "encoding")]
     impl fmt::Display for SequenceDecoderError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             write_err!(f, "sequence decoder error"; self.0)
         }
@@ -339,8 +356,8 @@ impl<'a> Arbitrary<'a> for Sequence {
             1 => Ok(Self::ZERO),
             2 => Ok(Self::MIN_NO_RBF),
             3 => Ok(Self::ENABLE_LOCKTIME_AND_RBF),
-            4 => Ok(Self::from_consensus(u32::from(relative::NumberOfBlocks::MIN.to_height()))),
-            5 => Ok(Self::from_consensus(u32::from(relative::NumberOfBlocks::MAX.to_height()))),
+            4 => Ok(Self::from_consensus(u32::from(relative::NumberOfBlocks::MIN.to_count()))),
+            5 => Ok(Self::from_consensus(u32::from(relative::NumberOfBlocks::MAX.to_count()))),
             6 => Ok(Self::from_consensus(
                 Self::LOCK_TYPE_MASK
                     | u32::from(relative::NumberOf512Seconds::MIN.to_512_second_intervals()),
@@ -357,6 +374,7 @@ impl<'a> Arbitrary<'a> for Sequence {
 #[cfg(feature = "arbitrary")]
 #[cfg(not(feature = "alloc"))]
 impl<'a> Arbitrary<'a> for Sequence {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         // Equally weight the cases of meaningful sequence numbers
         let choice = u.int_in_range(0..=4)?;
@@ -428,7 +446,7 @@ mod tests {
         assert!(!seq_final.is_relative_lock_time());
         assert!(!seq_non_rbf.is_rbf());
         assert!(block_time_lock.is_relative_lock_time());
-        assert!(block_time_lock.is_height_locked());
+        assert!(block_time_lock.is_block_count_locked());
         assert!(block_time_lock.is_rbf());
         assert!(unit_time_lock.is_relative_lock_time());
         assert!(unit_time_lock.is_time_locked());
@@ -488,9 +506,9 @@ mod tests {
 
         let seq_height_locked = Sequence(0x0039_9999);
         let seq_time_locked = Sequence(0x0040_0000);
-        assert!(seq_height_locked.is_height_locked());
+        assert!(seq_height_locked.is_block_count_locked());
         assert!(seq_time_locked.is_time_locked());
-        assert!(!seq_time_locked.is_height_locked());
+        assert!(!seq_time_locked.is_block_count_locked());
         assert!(!seq_height_locked.is_time_locked());
     }
 
@@ -531,15 +549,15 @@ mod tests {
     #[test]
     fn sequence_from_height() {
         // Check near the boundaries
-        assert_eq!(Sequence::from_height(0), Sequence(0));
-        assert_eq!(Sequence::from_height(1), Sequence(1));
-        assert_eq!(Sequence::from_height(0x7FFF), Sequence(0x7FFF));
-        assert_eq!(Sequence::from_height(0xFFFF), Sequence(0xFFFF));
+        assert_eq!(Sequence::from_block_count(0), Sequence(0));
+        assert_eq!(Sequence::from_block_count(1), Sequence(1));
+        assert_eq!(Sequence::from_block_count(0x7FFF), Sequence(0x7FFF));
+        assert_eq!(Sequence::from_block_count(0xFFFF), Sequence(0xFFFF));
 
         // Check steps throughout the whole range
         let step = 512;
         for v in (0..=u16::MAX).step_by(step) {
-            assert_eq!(Sequence::from_height(v), Sequence(v.into()));
+            assert_eq!(Sequence::from_block_count(v), Sequence(v.into()));
         }
     }
 

@@ -13,7 +13,7 @@ use bitcoin_primitives::{
     absolute, Amount, Block, BlockHash, BlockHeader, BlockTime, BlockVersion, CompactTarget,
     ScriptPubKeyBuf, ScriptSigBuf, Sequence, Witness,
 };
-use encoding::{check_encode, Decode as _, Decoder as _};
+use encoding::{check_encode, Decode as _, Decoder as _, Encode as _, ExactSizeEncoder as _};
 use hex::hex;
 
 const TC_TXID_BYTES: [u8; 32] = [
@@ -120,26 +120,25 @@ fn encode_segwit_transaction() {
         outputs: vec![tx_out()],
     };
 
-    check_encode(
-        &tx,
-        &concat_slices!(
-            &[2u8, 0, 0, 0],
-            &TC_SEGWIT_MARKER_AND_FLAG,
-            &[1u8],
-            &TC_TXID_BYTES,
-            &TC_VOUT_BYTES,
-            &[3u8],
-            &TC_SCRIPT_BYTES,
-            &TC_SEQ_MAX_BYTES,
-            &[1u8],
-            &TC_ONE_SAT_BYTES,
-            &[3u8],
-            &TC_SCRIPT_BYTES,
-            &[1u8],
-            &TC_WITNESS_ELEM_LEN_AND_DATA,
-            &TC_LOCK_TIME_ZERO_BYTES
-        ),
+    let expected = concat_slices!(
+        &[2u8, 0, 0, 0],
+        &TC_SEGWIT_MARKER_AND_FLAG,
+        &[1u8],
+        &TC_TXID_BYTES,
+        &TC_VOUT_BYTES,
+        &[3u8],
+        &TC_SCRIPT_BYTES,
+        &TC_SEQ_MAX_BYTES,
+        &[1u8],
+        &TC_ONE_SAT_BYTES,
+        &[3u8],
+        &TC_SCRIPT_BYTES,
+        &[1u8],
+        &TC_WITNESS_ELEM_LEN_AND_DATA,
+        &TC_LOCK_TIME_ZERO_BYTES
     );
+    assert_eq!(tx.encoder().len(), expected.len());
+    check_encode(&tx, &expected);
 }
 
 #[test]
@@ -194,46 +193,46 @@ fn encode_block() {
     };
 
     let block = Block::new_unchecked(header, vec![tx]);
-    check_encode(
-        &block,
-        &concat_slices!(
-            // The block version.
-            &[2u8, 0, 0, 0],
-            // The previous block's blockhash.
-            &[
-                171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171,
-                171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171
-            ],
-            &[
-                205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205,
-                205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205
-            ],
-            // The block time.
-            &[80, 195, 137, 98],
-            // The target (bits).
-            &[239, 190, 0, 0],
-            // The nonce.
-            &[254, 202, 0, 0],
-            // The transaction list length prefix.
-            &[1u8],
-            // The transaction (same as tested above).
-            &[2u8, 0, 0, 0],
-            &TC_SEGWIT_MARKER_AND_FLAG,
-            &[1u8],
-            &TC_TXID_BYTES,
-            &TC_VOUT_BYTES,
-            &[3u8],
-            &TC_SCRIPT_BYTES,
-            &TC_SEQ_MAX_BYTES,
-            &[1u8],
-            &TC_ONE_SAT_BYTES,
-            &[3u8],
-            &TC_SCRIPT_BYTES,
-            &[1u8],
-            &TC_WITNESS_ELEM_LEN_AND_DATA,
-            &TC_LOCK_TIME_ZERO_BYTES
-        ),
+    #[rustfmt::skip]
+    let expected = concat_slices!(
+        // The block version.
+        &[2u8, 0, 0, 0],
+        // The previous block's blockhash.
+        &[
+            171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171,
+            171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171, 171
+        ],
+        &[
+            205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205,
+            205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205, 205
+        ],
+        // The block time.
+        &[80, 195, 137, 98],
+        // The target (bits).
+        &[239, 190, 0, 0],
+        // The nonce.
+        &[254, 202, 0, 0],
+        // The transaction list length prefix.
+        &[1u8],
+        // The transaction (same as tested above).
+        &[2u8, 0, 0, 0],
+        &TC_SEGWIT_MARKER_AND_FLAG,
+        &[1u8],
+        &TC_TXID_BYTES,
+        &TC_VOUT_BYTES,
+        &[3u8],
+        &TC_SCRIPT_BYTES,
+        &TC_SEQ_MAX_BYTES,
+        &[1u8],
+        &TC_ONE_SAT_BYTES,
+        &[3u8],
+        &TC_SCRIPT_BYTES,
+        &[1u8],
+        &TC_WITNESS_ELEM_LEN_AND_DATA,
+        &TC_LOCK_TIME_ZERO_BYTES
     );
+    assert_eq!(block.encoder().len(), expected.len());
+    check_encode(&block, &expected);
 }
 
 #[test]
@@ -264,7 +263,7 @@ fn decode_segwit_transaction() {
     // will also fail. But these will show you where the failure is so I'll leave them in.
     assert_eq!(tx.version, Version::TWO);
     assert_eq!(tx.inputs.len(), 1);
-    // In particular this one is easy to get backward -- in bitcoin hashes are encoded
+    // In particular this one is easy to get backward -- in Bitcoin hashes are encoded
     // as little-endian 256-bit numbers rather than as data strings.
     assert_eq!(
         format!("{:x}", tx.inputs[0].previous_output.txid),
@@ -297,7 +296,7 @@ fn decode_nonsegwit_transaction() {
     // will also fail. But these will show you where the failure is so I'll leave them in.
     assert_eq!(tx.version, Version::ONE);
     assert_eq!(tx.inputs.len(), 1);
-    // In particular this one is easy to get backward -- in bitcoin hashes are encoded
+    // In particular this one is easy to get backward -- in Bitcoin hashes are encoded
     // as little-endian 256-bit numbers rather than as data strings.
     assert_eq!(
         format!("{:x}", tx.inputs[0].previous_output.txid),
@@ -338,7 +337,7 @@ fn decode_segwit_without_witnesses_errors() {
     let mut slice = tx_bytes.as_slice();
     let err = Transaction::decoder()
         .push_bytes(&mut slice)
-        .expect_err("segwit tx with no witnesses should error");
+        .expect_err("SegWit tx with no witnesses should error");
 
     assert!(matches!(err, TransactionDecoderError { .. }));
 }

@@ -12,16 +12,16 @@ jobs:
       contents: write
       pull-requests: write
     strategy:
+      fail-fast: false
       matrix:
         # Update toolchain on master and LTS branches.
         branch: [master, 0.32.xxx, 0.32.xx]
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ matrix.branch }}
           persist-credentials: false
-      - name: Install cargo-rbmt
-        run: cargo install --git https://github.com/rust-bitcoin/rust-bitcoin-maintainer-tools.git --rev $(cat rbmt-version) cargo-rbmt
+      - uses: ./.github/actions/setup-rbmt
       - name: Update stable toolchain in Cargo.toml
         run: |
           cargo rbmt toolchains --update-stable

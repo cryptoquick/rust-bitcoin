@@ -9,7 +9,9 @@
 
 use crypto::key::{FullPublicKey, TweakedPublicKey, UntweakedPublicKey};
 use internals::array_vec::ArrayVec;
-use primitives::script::{PushBytes, WScriptHash, WitnessScript, WitnessScriptSizeError};
+use primitives::script::WScriptHash;
+#[cfg(feature = "alloc")]
+use primitives::script::{PushBytes, WitnessScript, WitnessScriptSizeError};
 use primitives::witness_version::WitnessVersion;
 use taproot_primitives::{TapNodeHash, TapTweak as _};
 
@@ -36,7 +38,7 @@ pub struct WitnessProgram {
     /// The SegWit version associated with this witness program.
     version: WitnessVersion,
     /// The witness program (between 2 and 40 bytes).
-    program: ArrayVec<u8, MAX_SIZE>,
+    pub(super) program: ArrayVec<u8, MAX_SIZE>,
 }
 
 impl WitnessProgram {
@@ -94,12 +96,15 @@ impl WitnessProgram {
     /// # Errors
     ///
     /// Returns an error if the script exceeds 10,000 bytes.
+    #[cfg(feature = "alloc")]
     pub fn p2wsh(script: &WitnessScript) -> Result<Self, WitnessScriptSizeError> {
         WScriptHash::from_script(script).map(Self::p2wsh_from_hash)
     }
 
     /// Constructs a new [`WitnessProgram`] from `script` for a P2WSH output.
-    pub fn p2wsh_from_hash(hash: WScriptHash) -> Self { Self::new_p2wsh(hash.to_byte_array()) }
+    pub fn p2wsh_from_hash(hash: WScriptHash) -> Self {
+        Self::new_p2wsh(hash.to_byte_array())
+    }
 
     /// Constructs a new [`WitnessProgram`] from an untweaked key for a P2TR output.
     ///
@@ -135,9 +140,12 @@ impl WitnessProgram {
     }
 
     /// Returns the witness program version.
-    pub fn version(&self) -> WitnessVersion { self.version }
+    pub fn version(&self) -> WitnessVersion {
+        self.version
+    }
 
     /// Returns the witness program.
+    #[cfg(feature = "alloc")]
     #[allow(clippy::missing_panics_doc)] // expect panic is unreachable by witness program limit
     pub fn program(&self) -> &PushBytes {
         self.program
@@ -146,25 +154,27 @@ impl WitnessProgram {
             .expect("witness programs are always smaller than max size of PushBytes")
     }
 
-    /// Returns true if this witness program is for a P2WPKH output.
+    /// Returns `true` if this witness program is for a P2WPKH output.
     pub fn is_p2wpkh(&self) -> bool {
         self.version == WitnessVersion::V0 && self.program.len() == 20
     }
 
-    /// Returns true if this witness program is for a P2WSH output.
+    /// Returns `true` if this witness program is for a P2WSH output.
     pub fn is_p2wsh(&self) -> bool {
         self.version == WitnessVersion::V0 && self.program.len() == 32
     }
 
-    /// Returns true if this witness program is for a P2TR output.
-    pub fn is_p2tr(&self) -> bool { self.version == WitnessVersion::V1 && self.program.len() == 32 }
+    /// Returns `true` if this witness program is for a P2TR output.
+    pub fn is_p2tr(&self) -> bool {
+        self.version == WitnessVersion::V1 && self.program.len() == 32
+    }
 
-    /// Returns true if this witness program is for a P2MR (BIP-360) output.
+    /// Returns `true` if this witness program is for a P2MR (BIP-360) output.
     pub fn is_p2mr(&self) -> bool {
         self.version == WitnessVersion::V2 && self.program.len() == 32
     }
 
-    /// Returns true if this witness program is for a P2A output.
+    /// Returns `true` if this witness program is for a P2A output.
     pub fn is_p2a(&self) -> bool {
         self.version == WitnessVersion::V1 && self.program == P2A_PROGRAM
     }
@@ -186,16 +196,20 @@ pub mod error {
     }
 
     impl From<Infallible> for Error {
-        fn from(never: Infallible) -> Self { match never {} }
+        fn from(never: Infallible) -> Self {
+            match never {}
+        }
     }
 
     impl fmt::Display for Error {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
-                Self::InvalidLength(len) =>
-                    write!(f, "witness program must be between 2 and 40 bytes: length={}", len),
-                Self::InvalidSegwitV0Length(len) =>
-                    write!(f, "a v0 witness program must be either 20 or 32 bytes: length={}", len),
+                Self::InvalidLength(len) => {
+                    write!(f, "witness program must be between 2 and 40 bytes: length={}", len)
+                }
+                Self::InvalidSegwitV0Length(len) => {
+                    write!(f, "a v0 witness program must be either 20 or 32 bytes: length={}", len)
+                }
             }
         }
     }
@@ -217,13 +231,15 @@ mod tests {
     #[test]
     fn witness_program_is_too_short() {
         let arbitrary_bytes = [0x00; MIN_SIZE - 1];
-        assert!(WitnessProgram::new(WitnessVersion::V15, &arbitrary_bytes).is_err()); // Arbitrary version
+        assert!(WitnessProgram::new(WitnessVersion::V15, &arbitrary_bytes).is_err());
+        // Arbitrary version
     }
 
     #[test]
     fn witness_program_is_too_long() {
         let arbitrary_bytes = [0x00; MAX_SIZE + 1];
-        assert!(WitnessProgram::new(WitnessVersion::V15, &arbitrary_bytes).is_err()); // Arbitrary version
+        assert!(WitnessProgram::new(WitnessVersion::V15, &arbitrary_bytes).is_err());
+        // Arbitrary version
     }
 
     #[test]
@@ -256,5 +272,13 @@ mod tests {
         assert!(WitnessProgram::new(WitnessVersion::V1, &p2a_bytes)
             .expect("valid witness program")
             .is_p2a());
+    }
+
+    #[test]
+    fn valid_v2_p2mr_witness_program() {
+        let merkle_root = [0x00; 32];
+        assert!(WitnessProgram::new(WitnessVersion::V2, &merkle_root)
+            .expect("valid witness program")
+            .is_p2mr());
     }
 }

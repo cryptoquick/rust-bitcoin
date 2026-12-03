@@ -11,7 +11,7 @@ use encoding::CompactSizeEncoder;
 
 use crate::merkle_tree::{TxMerkleNode, WitnessMerkleNode};
 use crate::network::Params;
-use crate::pow::TargetExt as _;
+use crate::pow::{InvalidCompactTargetError, TargetExt as _};
 use crate::prelude::Vec;
 use crate::script::{PushBytesExt as _, ScriptExt as _};
 use crate::transaction::{Coinbase, Transaction, TransactionExt as _};
@@ -32,8 +32,8 @@ pub use units::block::{
 
 #[doc(no_inline)]
 pub use self::error::{
-    Bip34Error, BlockDecoderError, BlockHashDecoderError, BlockHeightDecoderError,
-    HeaderDecoderError, InvalidBlockError, TooBigForRelativeHeightError, ValidationError,
+    Bip34Error, BlockCountOverflowError, BlockDecoderError, BlockHashDecoderError,
+    BlockHeightDecoderError, HeaderDecoderError, InvalidBlockError, ValidationError,
     VersionDecoderError,
 };
 
@@ -45,26 +45,34 @@ internal_macros::define_extension_trait! {
     /// Extension functionality for the [`Header`] type.
     pub trait HeaderExt impl for Header {
         /// Computes the target (range [0, T] inclusive) that a blockhash must land in to be valid.
-        fn target(&self) -> Target { self.bits.into() }
+        ///
+        /// # Errors
+        ///
+        /// If `bits` is negative or overflows. Such a header can never be valid, so a validator
+        /// should reject the block (zero work) and a miner should not try to produce
+        /// it (infinite work).
+        fn target(&self) -> Result<Target, InvalidCompactTargetError> {
+            Target::from_compact(self.bits)
+        }
 
         /// Computes the popular "difficulty" measure for mining.
         ///
         /// Difficulty represents how difficult the current target makes it to find a block, relative to
         /// how difficult it would be at the highest possible target (highest target == lowest difficulty).
         fn difficulty(&self, params: impl AsRef<Params>) -> u128 {
-            self.target().difficulty(params)
+            self.target().unwrap_or(Target::ZERO).difficulty(params)
         }
 
         /// Computes the popular "difficulty" measure for mining and returns a float value of f64.
         fn difficulty_float(&self, params: impl AsRef<Params>) -> f64 {
-            self.target().difficulty_float(params)
+            self.target().unwrap_or(Target::ZERO).difficulty_float(params)
         }
 
         /// Checks that the proof-of-work for the block is valid, returning the block hash.
         fn validate_pow(&self, required_target: Target) -> Result<BlockHash, ValidationError> {
-            let target = self.target();
+            let target = self.target().map_err(|_| ValidationError::InvalidTarget)?;
             if target != required_target {
-                return Err(ValidationError::BadTarget);
+                return Err(ValidationError::TargetNotMet);
             }
             let block_hash = self.block_hash();
             if target.is_met_by(block_hash) {
@@ -75,7 +83,16 @@ internal_macros::define_extension_trait! {
         }
 
         /// Returns the total work of the block.
-        fn work(&self) -> Work { self.target().to_work() }
+        ///
+        /// # Errors
+        ///
+        /// If `bits` is negative, overflows, or encodes a zero target. For the purpose of
+        /// validation, Bitcoin Core counts such a header as zero work. Use
+        /// `.unwrap_or(Work::ZERO)` to match that behavior.
+        fn work(&self) -> Result<Work, ValidationError> {
+            let target = self.target().map_err(|_| ValidationError::InvalidTarget)?;
+            target.to_work().map_err(|_| ValidationError::InvalidTarget)
+        }
     }
 }
 
@@ -83,9 +100,7 @@ internal_macros::define_extension_trait! {
 pub trait BlockCheckedExt: sealed::Sealed {
     /// Constructs a new [`Block`].
     ///
-    /// # Returns
-    ///
-    /// Return the block if it is valid, `None` if not. See [`Block::validate`].
+    /// Returns the block if it is valid, `None` if not. See [`Block::validate`].
     fn new_checked(
         header: Header,
         transactions: Vec<Transaction>,
@@ -219,7 +234,7 @@ pub mod error {
         VersionDecoderError,
     };
     #[doc(no_inline)]
-    pub use units::block::{BlockHeightDecoderError, TooBigForRelativeHeightError};
+    pub use units::block::{BlockCountOverflowError, BlockHeightDecoderError};
 
     /// An error when looking up a BIP-0034 block height.
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -287,7 +302,9 @@ pub mod error {
         /// The header hash is not below the target.
         BadProofOfWork,
         /// The `target` field of a block header did not match the expected difficulty.
-        BadTarget,
+        TargetNotMet,
+        /// The `bits` field of a block header is negative, overflows, or encodes a zero target.
+        InvalidTarget,
     }
 
     impl From<Infallible> for ValidationError {
@@ -298,7 +315,9 @@ pub mod error {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
                 Self::BadProofOfWork => f.write_str("block target correct but not attained"),
-                Self::BadTarget => f.write_str("block target incorrect"),
+                Self::TargetNotMet => f.write_str("block target incorrect"),
+                Self::InvalidTarget =>
+                    f.write_str("block target is negative, overflows, or is zero"),
             }
         }
     }
@@ -307,7 +326,7 @@ pub mod error {
     impl std::error::Error for ValidationError {
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             match self {
-                Self::BadProofOfWork | Self::BadTarget => None,
+                Self::BadProofOfWork | Self::TargetNotMet | Self::InvalidTarget => None,
             }
         }
     }
@@ -321,12 +340,10 @@ mod tests {
 
     use super::*;
     use crate::encoding::{decode_from_slice, encode_to_vec};
-    use crate::pow::test_utils::{u128_to_work, u64_to_work};
+    use crate::pow::test_utils::u128_to_work;
     use crate::script::{ScriptPubKeyBuf, ScriptSigBuf};
     use crate::transaction::{OutPoint, Transaction, TxIn, TxOut, Txid};
-    use crate::{
-        block, Amount, BlockTime, CompactTarget, Network, Sequence, TestnetVersion, Witness, Wtxid,
-    };
+    use crate::{block, Amount, BlockTime, CompactTarget, Network, Sequence, Witness, Wtxid};
 
     #[test]
     fn coinbase_and_bip34() {
@@ -413,13 +430,13 @@ mod tests {
         assert_eq!(real_decode.header().time, BlockTime::from_u32(1231965655));
         assert_eq!(real_decode.header().bits, CompactTarget::from_consensus(486604799));
         assert_eq!(real_decode.header().nonce, 2067413810);
-        assert_eq!(real_decode.header().work(), work);
+        assert_eq!(real_decode.header().work().unwrap(), work);
 
         assert_eq!(real_decode.header().difficulty(&params), 1);
         assert_eq!(real_decode.header().difficulty_float(&params), 1.0);
 
         assert_eq!(
-            real_decode.header().validate_pow(real_decode.header().target()).unwrap(),
+            real_decode.header().validate_pow(real_decode.header().target().unwrap()).unwrap(),
             real_decode.block_hash()
         );
         assert_eq!(real_decode.total_size(), some_block.len());
@@ -429,76 +446,38 @@ mod tests {
         assert_eq!(encode_to_vec(&real_decode), some_block);
     }
 
-    // Check testnet block 000000000000045e0b1660b6445b5e5c5ab63c9a4f956be7e1e69be04fa4497b
-    #[test]
-    fn segwit_block() {
-        let params = Params::new(Network::Testnet(TestnetVersion::V3));
-        let segwit_block = include_bytes!("../../tests/data/testnet_block_000000000000045e0b1660b6445b5e5c5ab63c9a4f956be7e1e69be04fa4497b.raw").to_vec();
-
-        let decode: Result<Block, _> = decode_from_slice(&segwit_block);
-
-        let prevhash = hex!("2aa2f2ca794ccbd40c16e2f3333f6b8b683f9e7179b2c4d74906000000000000");
-        let merkle = hex!("10bc26e70a2f672ad420a6153dd0c28b40a6002c55531bfc99bf8994a8e8f67e");
-        let work = u64_to_work(0x257c3becdacc64_u64);
-
-        assert!(decode.is_ok());
-
-        let block = decode.unwrap();
-        let (witness_commitment_matches, witness_root) = block.check_witness_commitment();
-        assert!(witness_commitment_matches);
-
-        let (header, transactions) = block.into_parts();
-        let real_decode =
-            Block::new_unchecked(header, transactions.clone()).assume_checked(witness_root);
-
-        assert_eq!(real_decode.header().version, Version::from_consensus(0x2000_0000)); // VERSIONBITS but no bits set
-        assert_eq!(encode_to_vec(&real_decode.header().prev_blockhash), prevhash);
-        assert_eq!(encode_to_vec(&real_decode.header().merkle_root), merkle);
-        assert_eq!(
-            real_decode.header().merkle_root,
-            block::compute_merkle_root(&transactions).unwrap()
-        );
-        assert_eq!(real_decode.header().time, BlockTime::from_u32(1472004949));
-        assert_eq!(real_decode.header().bits, CompactTarget::from_consensus(0x1a06d450));
-        assert_eq!(real_decode.header().nonce, 1879759182);
-        assert_eq!(real_decode.header().work(), work);
-        assert_eq!(real_decode.header().difficulty(&params), 2456598);
-        assert_eq!(real_decode.header().difficulty_float(&params), 2456598.4399242126);
-
-        assert_eq!(
-            real_decode.header().validate_pow(real_decode.header().target()).unwrap(),
-            real_decode.block_hash()
-        );
-        assert_eq!(real_decode.total_size(), segwit_block.len());
-        assert_eq!(block_base_size(real_decode.transactions()), 4283);
-        assert_eq!(real_decode.weight(), Weight::from_wu(17168));
-
-        assert_eq!(encode_to_vec(&real_decode), segwit_block);
-    }
-
     #[test]
     fn validate_pow() {
         let some_header = hex!("010000004ddccd549d28f385ab457e98d1b11ce80bfea2c5ab93015ade4973e400000000bf4473e53794beae34e64fccc471dace6ae544180816f89591894e0f417a914cd74d6e49ffff001d323b3a7b");
         let some_header: Header =
             decode_from_slice(&some_header).expect("can't deserialize correct block header");
         assert_eq!(
-            some_header.validate_pow(some_header.target()).unwrap(),
+            some_header.validate_pow(some_header.target().unwrap()).unwrap(),
             some_header.block_hash()
         );
 
         // test with zero target
         match some_header.validate_pow(Target::ZERO) {
-            Err(ValidationError::BadTarget) => (),
+            Err(ValidationError::TargetNotMet) => (),
             _ => panic!("unexpected result from validate_pow"),
         }
 
         // test with modified header
         let mut invalid_header: Header = some_header;
         invalid_header.version = Version::from_consensus(invalid_header.version.to_consensus() + 1);
-        match invalid_header.validate_pow(invalid_header.target()) {
+        match invalid_header.validate_pow(invalid_header.target().unwrap()) {
             Err(ValidationError::BadProofOfWork) => (),
             _ => panic!("unexpected result from validate_pow"),
         }
+    }
+
+    #[test]
+    fn invalid_bits_header_has_zero_work() {
+        let mut header = header();
+        header.bits = CompactTarget::from_consensus(0x0492_3456);
+        assert!(header.target().is_err());
+        assert_eq!(header.work(), Err(ValidationError::InvalidTarget));
+        assert_eq!(header.work().unwrap_or(Work::ZERO), Work::ZERO);
     }
 
     fn header() -> Header {
@@ -509,7 +488,7 @@ mod tests {
     #[test]
     fn compact_roundtrip() {
         let header = header();
-        assert_eq!(header.bits, header.target().to_compact_lossy());
+        assert_eq!(header.bits, header.target().unwrap().to_compact_lossy());
     }
 
     #[test]

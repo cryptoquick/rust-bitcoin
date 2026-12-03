@@ -21,8 +21,9 @@ use primitives::block::{self, Header, HeaderDecoder, HeaderEncoder};
 use primitives::transaction;
 use units::{Amount, FeeRate};
 
-use self::error::V1NetworkMessageDecoderErrorInner;
+use self::error::{NetworkMessageDecoderErrorInner, V1NetworkMessageDecoderErrorInner};
 use crate::address::{AddrV1Message, AddrV2Message, AddrV2MessageDecoderError};
+use crate::bip434::{Feature, FeatureDecoder};
 use crate::merkle_tree::MerkleBlock;
 use crate::message_erlay::{SendTxRcnCl, SendTxRcnClDecoder};
 use crate::{
@@ -35,7 +36,8 @@ use crate::{
 pub use self::error::{
     AddrPayloadDecoderError, AddrV2PayloadDecoderError, CommandStringDecoderError,
     CommandStringError, FeeFilterDecoderError, HeadersMessageDecoderError,
-    InventoryPayloadDecoderError, NetworkHeaderDecoderError, PingDecoderError, PongDecoderError,
+    InventoryPayloadDecoderError, NetworkHeaderDecoderError,
+    NetworkMessageDecoderError, PingDecoderError, PongDecoderError,
     V1MessageHeaderDecoderError, V1NetworkMessageDecoderError, V2NetworkMessageDecoderError
 };
 
@@ -465,17 +467,16 @@ crate::decoder_newtype! {
         let kvb = u64::from_le_bytes(array);
 
         // BIP-0133 specifies feefilter as int64_t (signed), but negative values and values
-        // exceeding Amount::MAX_MONEY are invalid for fee rates.
+        // exceeding Amount::MAX are invalid for fee rates.
         // https://github.com/bitcoin/bitcoin/blob/8396b7f2a3be4be7bb2ffc152f87b4cab95dd84e/src/net_processing.cpp#L4984
-        if kvb > Amount::MAX_MONEY.to_sat() {
+        if kvb > Amount::MAX.to_sat() {
             Err(FeeFilterDecoderError::InvalidFeeRate(kvb))
         } else {
             // We can't directly construct using kvb with any public constructors on FeeRate
-            // because the rate can be up to Amount::MAX_MONEY which overflows all of them.
+            // because the rate can be up to Amount::MAX which overflows all of them.
             // Instead, we construct a 1 sat/kvb and multiply by our kvb.
-            let fee_rate = FeeRate::from_sat_per_kvb(1)
-                .checked_mul(kvb)
-                .expect("Amount::MAX_MONEY * 1000 < u64::MAX");
+            let fee_rate = FeeRate::from_sat_per_kvb(kvb)
+                .expect("Amount::MAX * 1000 < u64::MAX");
 
             Ok(FeeFilter(fee_rate))
         }
@@ -489,12 +490,14 @@ impl encoding::Decode for FeeFilter {
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for FeeFilter {
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
+        const MAX_SAT_PER_KVB: u64 = 18_446_744_073_709_551;
+
         let choice = u.int_in_range(0..=3)?;
         match choice {
             0 => Ok(Self(FeeRate::MIN)),
-            1 => Ok(Self(FeeRate::BROADCAST_MIN)),
-            2 => Ok(Self(FeeRate::DUST)),
-            _ => Ok(Self(FeeRate::from_sat_per_kvb(u.int_in_range(0..=u32::MAX)?))),
+            1 => Ok(Self(FeeRate::from_sat_per_vb_u32(1))),
+            2 => Ok(Self(FeeRate::from_sat_per_vb_u32(3))),
+            _ => Ok(Self(FeeRate::from_sat_per_kvb(u.int_in_range(0..=MAX_SAT_PER_KVB)?).unwrap())),
         }
     }
 }
@@ -662,6 +665,8 @@ pub enum NetworkMessage {
     SendAddrV2,
     /// `sendtxrcncl`
     SendTxRcnCl(SendTxRcnCl),
+    /// `feature`
+    Feature(Feature),
     /// Any other message.
     Unknown {
         /// The command of this message.
@@ -716,6 +721,7 @@ impl NetworkMessage {
             Self::AddrV2(_) => "addrv2",
             Self::SendAddrV2 => "sendaddrv2",
             Self::SendTxRcnCl(_) => "sendtxrcncl",
+            Self::Feature(_) => "feature",
             Self::Unknown { .. } => "unknown",
         }
     }
@@ -863,6 +869,8 @@ pub enum NetworkMessageEncoder<'e> {
     AddrV2(<AddrV2Payload as encoding::Encode>::Encoder<'e>),
     /// Encodes [`NetworkMessage::SendTxRcnCl`].
     SendTxRcnCl(<SendTxRcnCl as encoding::Encode>::Encoder<'e>),
+    /// Encodes [`NetworkMessage::Feature`].
+    Feature(<Feature as encoding::Encode>::Encoder<'e>),
     /// Encodes zero-payload messages: verack, mempool, sendheaders, getaddr, wtxidrelay,
     /// filterclear, sendaddrv2.
     Empty,
@@ -904,6 +912,7 @@ impl<'e> NetworkMessageEncoder<'e> {
             NetworkMessage::FeeFilter(dat) => Self::FeeFilter(dat.encoder()),
             NetworkMessage::AddrV2(dat) => Self::AddrV2(dat.encoder()),
             NetworkMessage::SendTxRcnCl(dat) => Self::SendTxRcnCl(dat.encoder()),
+            NetworkMessage::Feature(dat) => Self::Feature(dat.encoder()),
             NetworkMessage::Verack
             | NetworkMessage::SendHeaders
             | NetworkMessage::MemPool
@@ -949,6 +958,7 @@ impl encoding::Encoder for NetworkMessageEncoder<'_> {
             Self::FeeFilter(e) => e.current_chunk(),
             Self::AddrV2(e) => e.current_chunk(),
             Self::SendTxRcnCl(e) => e.current_chunk(),
+            Self::Feature(e) => e.current_chunk(),
             Self::Empty => &[],
             Self::Unknown(e) => e.current_chunk(),
         }
@@ -984,6 +994,7 @@ impl encoding::Encoder for NetworkMessageEncoder<'_> {
             Self::FeeFilter(e) => e.advance(),
             Self::AddrV2(e) => e.advance(),
             Self::SendTxRcnCl(e) => e.advance(),
+            Self::Feature(e) => e.advance(),
             Self::Empty => EncoderStatus::Finished,
             Self::Unknown(e) => e.advance(),
         }
@@ -1012,8 +1023,18 @@ impl encoding::Encode for V1NetworkMessage {
     }
 }
 
+/// Payload decoder for [`NetworkMessage`].
+///
+/// Dispatches to a typed decoder based on the message command. For [`Unknown`]
+/// messages, buffers the pushed bytes up to [`MAX_MSG_SIZE`]. The caller must
+/// enforce framing externally.
+///
+/// - *V1*: Can clamp input based on the header's `payload_len`.
+/// - *V2*: Relies on the BIP-324 transport packet length.
+///
+/// [`Unknown`]: NetworkMessageDecoder::Unknown
 #[derive(Debug, Clone)]
-enum NetworkMessageDecoderInner {
+enum NetworkMessageDecoder {
     Version(message_network::VersionMessageDecoder),
     Addr(AddrPayloadDecoder),
     Inv(InventoryPayloadDecoder),
@@ -1044,24 +1065,41 @@ enum NetworkMessageDecoderInner {
     FeeFilter(FeeFilterDecoder),
     AddrV2(AddrV2PayloadDecoder),
     SendTxRcnCl(SendTxRcnClDecoder),
-    /// Zero-payload messages: verack, mempool, sendheaders, getaddr, wtxidrelay,
-    /// filterclear, sendaddrv2.
-    Empty(CommandString),
-    /// Unknown message — must buffer since type is unknown at compile time.
+    Feature(FeatureDecoder),
+    /// Zero-payload `verack` message.
+    Verack,
+    /// Zero-payload `sendheaders` message.
+    SendHeaders,
+    /// Zero-payload `mempool` message.
+    MemPool,
+    /// Zero-payload `getaddr` message.
+    GetAddr,
+    /// Zero-payload `wtxidrelay` message.
+    WtxidRelay,
+    /// Zero-payload `filterclear` message.
+    FilterClear,
+    /// Zero-payload `sendaddrv2` message.
+    SendAddrV2,
+    /// Unknown message buffers pushed bytes up to [`MAX_MSG_SIZE`].
     Unknown {
         command: CommandString,
-        remaining: usize,
         buffer: Vec<u8>,
     },
 }
 
-impl NetworkMessageDecoderInner {
-    fn new(command: CommandString, payload_len: usize) -> Self {
+impl NetworkMessageDecoder {
+    /// Creates a payload decoder for the given command.
+    fn from_command(command: CommandString) -> Self {
         use encoding::Decode as _;
         match command.as_ref() {
             "version" => Self::Version(message_network::VersionMessage::decoder()),
-            "verack" | "sendheaders" | "mempool" | "getaddr" | "wtxidrelay" | "filterclear"
-            | "sendaddrv2" => Self::Empty(command),
+            "verack" => Self::Verack,
+            "sendheaders" => Self::SendHeaders,
+            "mempool" => Self::MemPool,
+            "getaddr" => Self::GetAddr,
+            "wtxidrelay" => Self::WtxidRelay,
+            "filterclear" => Self::FilterClear,
+            "sendaddrv2" => Self::SendAddrV2,
             "addr" => Self::Addr(AddrPayload::decoder()),
             "inv" => Self::Inv(InventoryPayload::decoder()),
             "getdata" => Self::GetData(InventoryPayload::decoder()),
@@ -1091,118 +1129,110 @@ impl NetworkMessageDecoderInner {
             "feefilter" => Self::FeeFilter(FeeFilter::decoder()),
             "sendtxrcncl" => Self::SendTxRcnCl(SendTxRcnCl::decoder()),
             "addrv2" => Self::AddrV2(AddrV2Payload::decoder()),
-            _ => Self::Unknown {
-                command,
-                remaining: payload_len,
-                buffer: Vec::with_capacity(payload_len),
-            },
+            "feature" => Self::Feature(Feature::decoder()),
+            _ => Self::Unknown { command, buffer: Vec::new() },
         }
     }
 }
 
-impl encoding::Decoder for NetworkMessageDecoderInner {
+impl encoding::Decoder for NetworkMessageDecoder {
     type Output = NetworkMessage;
-    type Error = V1NetworkMessageDecoderError;
+    type Error = NetworkMessageDecoderError;
 
     #[inline]
     fn push_bytes(&mut self, bytes: &mut &[u8]) -> Result<encoding::DecoderStatus, Self::Error> {
-        let err = V1NetworkMessageDecoderError(V1NetworkMessageDecoderErrorInner::Payload);
         match self {
-            Self::Version(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::Addr(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::Inv(d) | Self::GetData(d) | Self::NotFound(d) =>
-                d.push_bytes(bytes).map_err(|_| err),
-            Self::GetBlocks(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::GetHeaders(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::Tx(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::Block(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::Headers(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::Ping(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::Pong(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::MerkleBlock(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::FilterLoad(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::FilterAdd(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::GetCFilters(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::CFilter(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::GetCFHeaders(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::CFHeaders(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::GetCFCheckpt(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::CFCheckpt(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::SendCmpct(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::CmpctBlock(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::GetBlockTxn(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::BlockTxn(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::Alert(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::Reject(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::FeeFilter(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::AddrV2(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::SendTxRcnCl(d) => d.push_bytes(bytes).map_err(|_| err),
-            Self::Empty(_) => Ok(encoding::DecoderStatus::Ready),
-            Self::Unknown { remaining, buffer, .. } => {
-                let copy_len = bytes.len().min(*remaining);
-                let (to_copy, rest) = bytes.split_at(copy_len);
-                buffer.extend_from_slice(to_copy);
-                *bytes = rest;
-                *remaining -= copy_len;
-                Ok(if *remaining > 0 {
-                    encoding::DecoderStatus::NeedsMore
-                } else {
-                    encoding::DecoderStatus::Ready
-                })
+            Self::Version(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Version(e))),
+            Self::Addr(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Addr(e))),
+            Self::Inv(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Inv(e))),
+            Self::GetData(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetData(e))),
+            Self::NotFound(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::NotFound(e))),
+            Self::GetBlocks(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetBlocks(e))),
+            Self::GetHeaders(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetHeaders(e))),
+            Self::Tx(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Tx(e))),
+            Self::Block(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Block(e))),
+            Self::Headers(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Headers(e))),
+            Self::Ping(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Ping(e))),
+            Self::Pong(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Pong(e))),
+            Self::MerkleBlock(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::MerkleBlock(e))),
+            Self::FilterLoad(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::FilterLoad(e))),
+            Self::FilterAdd(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::FilterAdd(e))),
+            Self::GetCFilters(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetCFilters(e))),
+            Self::CFilter(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CFilter(e))),
+            Self::GetCFHeaders(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetCFHeaders(e))),
+            Self::CFHeaders(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CFHeaders(e))),
+            Self::GetCFCheckpt(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetCFCheckpt(e))),
+            Self::CFCheckpt(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CFCheckpt(e))),
+            Self::SendCmpct(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::SendCmpct(e))),
+            Self::CmpctBlock(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CmpctBlock(e))),
+            Self::GetBlockTxn(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetBlockTxn(e))),
+            Self::BlockTxn(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::BlockTxn(e))),
+            Self::Alert(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Alert(e))),
+            Self::Reject(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Reject(e))),
+            Self::FeeFilter(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::FeeFilter(e))),
+            Self::AddrV2(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::AddrV2(e))),
+            Self::SendTxRcnCl(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::SendTxRcnCl(e))),
+            Self::Feature(d) => d.push_bytes(bytes).map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Feature(e))),
+            Self::Verack | Self::SendHeaders | Self::MemPool | Self::GetAddr | Self::WtxidRelay
+            | Self::FilterClear | Self::SendAddrV2 => Ok(encoding::DecoderStatus::Ready),
+            Self::Unknown { buffer, .. } => {
+                // Defensively never extend the buffer past MAX_MSG_SIZE.
+                let remaining = MAX_MSG_SIZE - buffer.len();
+                if bytes.len() > remaining {
+                    return Err(NetworkMessageDecoderError(
+                        NetworkMessageDecoderErrorInner::UnknownTooLarge,
+                    ));
+                }
+                buffer.extend_from_slice(bytes);
+                *bytes = &[];
+                Ok(encoding::DecoderStatus::NeedsMore)
             }
         }
     }
 
     #[inline]
     fn end(self) -> Result<Self::Output, Self::Error> {
-        let err = V1NetworkMessageDecoderError(V1NetworkMessageDecoderErrorInner::Payload);
         match self {
-            Self::Version(d) => Ok(NetworkMessage::Version(d.end().map_err(|_| err)?)),
-            Self::Addr(d) => Ok(NetworkMessage::Addr(d.end().map_err(|_| err)?)),
-            Self::Inv(d) => Ok(NetworkMessage::Inv(d.end().map_err(|_| err)?)),
-            Self::GetData(d) => Ok(NetworkMessage::GetData(d.end().map_err(|_| err)?)),
-            Self::NotFound(d) => Ok(NetworkMessage::NotFound(d.end().map_err(|_| err)?)),
-            Self::GetBlocks(d) => Ok(NetworkMessage::GetBlocks(d.end().map_err(|_| err)?)),
-            Self::GetHeaders(d) => Ok(NetworkMessage::GetHeaders(d.end().map_err(|_| err)?)),
-            Self::Tx(d) => Ok(NetworkMessage::Tx(d.end().map_err(|_| err)?)),
-            Self::Block(d) => Ok(NetworkMessage::Block(d.end().map_err(|_| err)?)),
-            Self::Headers(d) => Ok(NetworkMessage::Headers(d.end().map_err(|_| err)?)),
-            Self::Ping(d) => Ok(NetworkMessage::Ping(d.end().map_err(|_| err)?)),
-            Self::Pong(d) => Ok(NetworkMessage::Pong(d.end().map_err(|_| err)?)),
-            Self::MerkleBlock(d) => Ok(NetworkMessage::MerkleBlock(d.end().map_err(|_| err)?)),
-            Self::FilterLoad(d) => Ok(NetworkMessage::FilterLoad(d.end().map_err(|_| err)?)),
-            Self::FilterAdd(d) => Ok(NetworkMessage::FilterAdd(d.end().map_err(|_| err)?)),
-            Self::GetCFilters(d) => Ok(NetworkMessage::GetCFilters(d.end().map_err(|_| err)?)),
-            Self::CFilter(d) => Ok(NetworkMessage::CFilter(d.end().map_err(|_| err)?)),
-            Self::GetCFHeaders(d) => Ok(NetworkMessage::GetCFHeaders(d.end().map_err(|_| err)?)),
-            Self::CFHeaders(d) => Ok(NetworkMessage::CFHeaders(d.end().map_err(|_| err)?)),
-            Self::GetCFCheckpt(d) => Ok(NetworkMessage::GetCFCheckpt(d.end().map_err(|_| err)?)),
-            Self::CFCheckpt(d) => Ok(NetworkMessage::CFCheckpt(d.end().map_err(|_| err)?)),
-            Self::SendCmpct(d) => Ok(NetworkMessage::SendCmpct(d.end().map_err(|_| err)?)),
-            Self::CmpctBlock(d) => Ok(NetworkMessage::CmpctBlock(d.end().map_err(|_| err)?)),
-            Self::GetBlockTxn(d) => Ok(NetworkMessage::GetBlockTxn(d.end().map_err(|_| err)?)),
-            Self::BlockTxn(d) => Ok(NetworkMessage::BlockTxn(d.end().map_err(|_| err)?)),
-            Self::Alert(d) => Ok(NetworkMessage::Alert(d.end().map_err(|_| err)?)),
-            Self::Reject(d) => Ok(NetworkMessage::Reject(d.end().map_err(|_| err)?)),
-            Self::FeeFilter(d) => Ok(NetworkMessage::FeeFilter(d.end().map_err(|_| err)?)),
-            Self::AddrV2(d) => Ok(NetworkMessage::AddrV2(d.end().map_err(|_| err)?)),
-            Self::SendTxRcnCl(d) => Ok(NetworkMessage::SendTxRcnCl(d.end().map_err(|_| err)?)),
-            Self::Empty(cmd) => match cmd.as_ref() {
-                "verack" => Ok(NetworkMessage::Verack),
-                "mempool" => Ok(NetworkMessage::MemPool),
-                "sendheaders" => Ok(NetworkMessage::SendHeaders),
-                "getaddr" => Ok(NetworkMessage::GetAddr),
-                "wtxidrelay" => Ok(NetworkMessage::WtxidRelay),
-                "filterclear" => Ok(NetworkMessage::FilterClear),
-                "sendaddrv2" => Ok(NetworkMessage::SendAddrV2),
-                _ => Err(err),
-            },
-            Self::Unknown { command, buffer, remaining } => {
-                if remaining != 0 {
-                    return Err(err);
-                }
-                Ok(NetworkMessage::Unknown { command, payload: buffer })
-            }
+            Self::Version(d) => Ok(NetworkMessage::Version(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Version(e)))?)),
+            Self::Addr(d) => Ok(NetworkMessage::Addr(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Addr(e)))?)),
+            Self::Inv(d) => Ok(NetworkMessage::Inv(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Inv(e)))?)),
+            Self::GetData(d) => Ok(NetworkMessage::GetData(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetData(e)))?)),
+            Self::NotFound(d) => Ok(NetworkMessage::NotFound(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::NotFound(e)))?)),
+            Self::GetBlocks(d) => Ok(NetworkMessage::GetBlocks(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetBlocks(e)))?)),
+            Self::GetHeaders(d) => Ok(NetworkMessage::GetHeaders(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetHeaders(e)))?)),
+            Self::Tx(d) => Ok(NetworkMessage::Tx(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Tx(e)))?)),
+            Self::Block(d) => Ok(NetworkMessage::Block(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Block(e)))?)),
+            Self::Headers(d) => Ok(NetworkMessage::Headers(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Headers(e)))?)),
+            Self::Ping(d) => Ok(NetworkMessage::Ping(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Ping(e)))?)),
+            Self::Pong(d) => Ok(NetworkMessage::Pong(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Pong(e)))?)),
+            Self::MerkleBlock(d) => Ok(NetworkMessage::MerkleBlock(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::MerkleBlock(e)))?)),
+            Self::FilterLoad(d) => Ok(NetworkMessage::FilterLoad(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::FilterLoad(e)))?)),
+            Self::FilterAdd(d) => Ok(NetworkMessage::FilterAdd(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::FilterAdd(e)))?)),
+            Self::GetCFilters(d) => Ok(NetworkMessage::GetCFilters(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetCFilters(e)))?)),
+            Self::CFilter(d) => Ok(NetworkMessage::CFilter(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CFilter(e)))?)),
+            Self::GetCFHeaders(d) => Ok(NetworkMessage::GetCFHeaders(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetCFHeaders(e)))?)),
+            Self::CFHeaders(d) => Ok(NetworkMessage::CFHeaders(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CFHeaders(e)))?)),
+            Self::GetCFCheckpt(d) => Ok(NetworkMessage::GetCFCheckpt(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetCFCheckpt(e)))?)),
+            Self::CFCheckpt(d) => Ok(NetworkMessage::CFCheckpt(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CFCheckpt(e)))?)),
+            Self::SendCmpct(d) => Ok(NetworkMessage::SendCmpct(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::SendCmpct(e)))?)),
+            Self::CmpctBlock(d) => Ok(NetworkMessage::CmpctBlock(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CmpctBlock(e)))?)),
+            Self::GetBlockTxn(d) => Ok(NetworkMessage::GetBlockTxn(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetBlockTxn(e)))?)),
+            Self::BlockTxn(d) => Ok(NetworkMessage::BlockTxn(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::BlockTxn(e)))?)),
+            Self::Alert(d) => Ok(NetworkMessage::Alert(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Alert(e)))?)),
+            Self::Reject(d) => Ok(NetworkMessage::Reject(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Reject(e)))?)),
+            Self::FeeFilter(d) => Ok(NetworkMessage::FeeFilter(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::FeeFilter(e)))?)),
+            Self::AddrV2(d) => Ok(NetworkMessage::AddrV2(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::AddrV2(e)))?)),
+            Self::SendTxRcnCl(d) => Ok(NetworkMessage::SendTxRcnCl(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::SendTxRcnCl(e)))?)),
+            Self::Feature(d) => Ok(NetworkMessage::Feature(d.end().map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Feature(e)))?)),
+            Self::Verack => Ok(NetworkMessage::Verack),
+            Self::SendHeaders => Ok(NetworkMessage::SendHeaders),
+            Self::MemPool => Ok(NetworkMessage::MemPool),
+            Self::GetAddr => Ok(NetworkMessage::GetAddr),
+            Self::WtxidRelay => Ok(NetworkMessage::WtxidRelay),
+            Self::FilterClear => Ok(NetworkMessage::FilterClear),
+            Self::SendAddrV2 => Ok(NetworkMessage::SendAddrV2),
+            Self::Unknown { command, buffer } =>
+                Ok(NetworkMessage::Unknown { command, payload: buffer }),
         }
     }
 
@@ -1237,88 +1267,33 @@ impl encoding::Decoder for NetworkMessageDecoderInner {
             Self::FeeFilter(d) => d.read_limit(),
             Self::AddrV2(d) => d.read_limit(),
             Self::SendTxRcnCl(d) => d.read_limit(),
-            Self::Empty(_) => 0,
-            Self::Unknown { remaining, .. } => *remaining,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-struct NetworkMessageDecoder {
-    inner: NetworkMessageDecoderInner,
-    payload_len: Option<usize>,
-    bytes_consumed: usize,
-}
-
-impl NetworkMessageDecoder {
-    fn new(command: CommandString, payload_len: usize) -> Self {
-        Self {
-            inner: NetworkMessageDecoderInner::new(command, payload_len),
-            payload_len: Some(payload_len),
-            bytes_consumed: 0,
-        }
-    }
-
-    fn from_inner(inner: NetworkMessageDecoderInner) -> Self {
-        Self { inner, payload_len: None, bytes_consumed: 0 }
-    }
-}
-
-impl encoding::Decoder for NetworkMessageDecoder {
-    type Output = NetworkMessage;
-    type Error = V1NetworkMessageDecoderError;
-
-    #[inline]
-    fn push_bytes(&mut self, bytes: &mut &[u8]) -> Result<encoding::DecoderStatus, Self::Error> {
-        let before = bytes.len();
-        let result = self.inner.push_bytes(bytes)?;
-        self.bytes_consumed += before - bytes.len();
-        Ok(result)
-    }
-
-    fn end(self) -> Result<Self::Output, Self::Error> {
-        if let Some(expected) = self.payload_len {
-            if self.bytes_consumed != expected {
-                return Err(V1NetworkMessageDecoderError(
-                    V1NetworkMessageDecoderErrorInner::PayloadLengthMismatch {
-                        expected,
-                        actual: self.bytes_consumed,
-                    },
-                ));
-            }
-        }
-        self.inner.end()
-    }
-
-    #[inline]
-    fn read_limit(&self) -> usize {
-        match self.payload_len {
-            Some(expected) =>
-                self.inner.read_limit().min(expected.saturating_sub(self.bytes_consumed)),
-            None => self.inner.read_limit(),
+            Self::Feature(d) => d.read_limit(),
+            Self::Verack | Self::SendHeaders | Self::MemPool | Self::GetAddr | Self::WtxidRelay
+            | Self::FilterClear | Self::SendAddrV2 => 0,
+            Self::Unknown { buffer, .. } => MAX_MSG_SIZE - buffer.len(),
         }
     }
 }
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
-enum DecoderState {
-    ReadingHeader {
+enum V1NetworkMessageDecoderState {
+    Header {
         header_decoder: V1MessageHeaderDecoder,
     },
-    ReadingPayload {
+    Payload {
         magic: Magic,
         checksum: [u8; 4],
         payload_decoder: NetworkMessageDecoder,
+        payload_len: usize,
+        bytes_consumed: usize,
         // Hash engine to compute checksum over raw payload bytes as they arrive.
         checksum_engine: sha256d::HashEngine,
     },
 }
 
-impl Default for DecoderState {
-    fn default() -> Self {
-        Self::ReadingHeader { header_decoder: V1MessageHeaderDecoder::default() }
-    }
+impl Default for V1NetworkMessageDecoderState {
+    fn default() -> Self { Self::Header { header_decoder: V1MessageHeaderDecoder::default() } }
 }
 
 /// Decoder for [`V1NetworkMessage`].
@@ -1328,7 +1303,7 @@ impl Default for DecoderState {
 /// to decode the dynamically sized network message.
 #[derive(Debug, Default, Clone)]
 pub struct V1NetworkMessageDecoder {
-    state: DecoderState,
+    state: V1NetworkMessageDecoderState,
 }
 
 impl encoding::Decoder for V1NetworkMessageDecoder {
@@ -1337,16 +1312,18 @@ impl encoding::Decoder for V1NetworkMessageDecoder {
 
     fn push_bytes(&mut self, bytes: &mut &[u8]) -> Result<encoding::DecoderStatus, Self::Error> {
         match &mut self.state {
-            DecoderState::ReadingHeader { header_decoder } => {
-                let status = header_decoder.push_bytes(bytes).map_err(|e| {
-                    V1NetworkMessageDecoderError(V1NetworkMessageDecoderErrorInner::Header(e))
-                })?;
+            V1NetworkMessageDecoderState::Header { header_decoder } => {
+                let status = header_decoder
+                    .push_bytes(bytes)
+                    .map_err(V1NetworkMessageDecoderErrorInner::Header)
+                    .map_err(V1NetworkMessageDecoderError)?;
 
                 if status.is_ready() {
                     let decoder = core::mem::take(header_decoder);
-                    let header = decoder.end().map_err(|e| {
-                        V1NetworkMessageDecoderError(V1NetworkMessageDecoderErrorInner::Header(e))
-                    })?;
+                    let header = decoder
+                        .end()
+                        .map_err(V1NetworkMessageDecoderErrorInner::Header)
+                        .map_err(V1NetworkMessageDecoderError)?;
                     let payload_len = usize::try_from(header.length)
                         .expect("u32 -> usize cast ok for >= 32-bit platforms");
                     if payload_len > MAX_MSG_SIZE {
@@ -1355,11 +1332,13 @@ impl encoding::Decoder for V1NetworkMessageDecoder {
                         ));
                     }
 
-                    let payload_decoder = NetworkMessageDecoder::new(header.command, payload_len);
-                    self.state = DecoderState::ReadingPayload {
+                    let payload_decoder = NetworkMessageDecoder::from_command(header.command);
+                    self.state = V1NetworkMessageDecoderState::Payload {
                         magic: header.magic,
                         checksum: header.checksum,
                         payload_decoder,
+                        payload_len,
+                        bytes_consumed: 0,
                         checksum_engine: sha256d::HashEngine::new(),
                     };
 
@@ -1369,25 +1348,59 @@ impl encoding::Decoder for V1NetworkMessageDecoder {
 
                 Ok(status)
             }
-            DecoderState::ReadingPayload { payload_decoder, checksum_engine, .. } => {
-                let original_bytes = *bytes;
-                let result = payload_decoder.push_bytes(bytes)?;
-                checksum_engine.input(&original_bytes[..original_bytes.len() - bytes.len()]);
+            V1NetworkMessageDecoderState::Payload {
+                payload_decoder,
+                checksum_engine,
+                payload_len,
+                bytes_consumed,
+                ..
+            } => {
+                // Clamp given bytes so decoder doesn't overread.
+                let remaining = (*payload_len - *bytes_consumed).min(bytes.len());
+                let mut clamped_bytes = &(*bytes)[..remaining];
+                let status = payload_decoder.push_bytes(&mut clamped_bytes).map_err(|e| {
+                    V1NetworkMessageDecoderError(V1NetworkMessageDecoderErrorInner::Payload(e))
+                })?;
+                // Track bytes consumed and their checksum.
+                let consumed = remaining - clamped_bytes.len();
+                checksum_engine.input(&(*bytes)[..consumed]);
+                *bytes = &(*bytes)[consumed..];
+                *bytes_consumed += consumed;
 
-                Ok(result)
+                if *bytes_consumed == *payload_len {
+                    return Ok(encoding::DecoderStatus::Ready);
+                }
+                Ok(status)
             }
         }
     }
 
     fn end(self) -> Result<Self::Output, Self::Error> {
         match self.state {
-            DecoderState::ReadingHeader { header_decoder } => Err(header_decoder
+            V1NetworkMessageDecoderState::Header { header_decoder } => Err(header_decoder
                 .end()
                 .map_err(V1NetworkMessageDecoderErrorInner::Header)
                 .map_err(V1NetworkMessageDecoderError)
-                .expect_err("push_bytes() moves to ReadingPayload on header_decoder completion")),
-            DecoderState::ReadingPayload { magic, checksum, payload_decoder, checksum_engine } => {
-                let payload = payload_decoder.end()?;
+                .expect_err("push_bytes() moves to Payload on header_decoder completion")),
+            V1NetworkMessageDecoderState::Payload {
+                magic,
+                checksum,
+                payload_decoder,
+                payload_len,
+                bytes_consumed,
+                checksum_engine,
+            } => {
+                if bytes_consumed != payload_len {
+                    return Err(V1NetworkMessageDecoderError(
+                        V1NetworkMessageDecoderErrorInner::PayloadLengthMismatch {
+                            expected: payload_len,
+                            actual: bytes_consumed,
+                        },
+                    ));
+                }
+                let payload = payload_decoder.end().map_err(|e| {
+                    V1NetworkMessageDecoderError(V1NetworkMessageDecoderErrorInner::Payload(e))
+                })?;
 
                 let hash_bytes = checksum_engine.finalize().to_byte_array();
                 let expected_checksum =
@@ -1412,8 +1425,13 @@ impl encoding::Decoder for V1NetworkMessageDecoder {
 
     fn read_limit(&self) -> usize {
         match &self.state {
-            DecoderState::ReadingHeader { header_decoder } => header_decoder.read_limit(),
-            DecoderState::ReadingPayload { payload_decoder, .. } => payload_decoder.read_limit(),
+            V1NetworkMessageDecoderState::Header { header_decoder } => header_decoder.read_limit(),
+            V1NetworkMessageDecoderState::Payload {
+                payload_decoder,
+                payload_len,
+                bytes_consumed,
+                ..
+            } => payload_decoder.read_limit().min(payload_len.saturating_sub(*bytes_consumed)),
         }
     }
 }
@@ -1503,6 +1521,7 @@ fn v2_command_byte(payload: &NetworkMessage) -> (u8, Option<CommandString>) {
         NetworkMessage::GetCFCheckpt(_) => (26u8, None),
         NetworkMessage::CFCheckpt(_) => (27u8, None),
         NetworkMessage::AddrV2(_) => (28u8, None),
+        NetworkMessage::Feature(_) => (37u8, None),
         NetworkMessage::Version(_)
         | NetworkMessage::Verack
         | NetworkMessage::SendHeaders
@@ -1567,7 +1586,7 @@ impl encoding::Decode for NetworkHeader {
     type Decoder = NetworkHeaderDecoder;
 }
 
-/// A list of bitcoin block headers.
+/// A list of Bitcoin block headers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeadersMessage(pub Vec<NetworkHeader>);
 
@@ -1645,6 +1664,15 @@ impl Default for V2NetworkMessageDecoderState {
 /// It first decodes the 1-byte short ID. For optimized messages (IDs 1-28), it dispatches
 /// directly to the payload decoder. For non-optimized messages (ID 0), it first reads the
 /// 12-byte command string before dispatching.
+///
+/// # Not Self-Delimiting
+///
+/// Unlike V1, V2 messages carry no self-delimiting length field. The message boundary comes
+/// from the BIP-324 packet, which is decoded at the transport layer, not here. Consequently
+/// this decoder is *not* self-delimiting for [`NetworkMessage::Unknown`] payloads in particular.
+/// For this variant, the payload decoder buffers the pushed bytes up to [`MAX_MSG_SIZE`] and
+/// never reports `Ready` on its own. The caller is responsible for determining when the packet
+/// ends and invoking `end`.
 #[derive(Default)]
 pub struct V2NetworkMessageDecoder {
     state: V2NetworkMessageDecoderState,
@@ -1656,19 +1684,16 @@ impl V2NetworkMessageDecoder {
         short_id: u8,
     ) -> Result<NetworkMessageDecoder, V2NetworkMessageDecoderError> {
         use encoding::Decode as _;
-        use NetworkMessageDecoderInner as E;
+        use NetworkMessageDecoder as E;
 
-        let err = V2NetworkMessageDecoderError::Payload(V1NetworkMessageDecoderError(
-            V1NetworkMessageDecoderErrorInner::Payload,
-        ));
-        (match short_id {
+        match short_id {
             1u8 => Ok(E::Addr(AddrPayload::decoder())),
             2u8 => Ok(E::Block(block::Block::decoder())),
             3u8 => Ok(E::BlockTxn(bip152::BlockTransactions::decoder())),
             4u8 => Ok(E::CmpctBlock(bip152::HeaderAndShortIds::decoder())),
             5u8 => Ok(E::FeeFilter(FeeFilter::decoder())),
             6u8 => Ok(E::FilterAdd(message_bloom::FilterAdd::decoder())),
-            7u8 => Ok(E::Empty(CommandString::try_from("filterclear").map_err(|_| err)?)),
+            7u8 => Ok(E::FilterClear),
             8u8 => Ok(E::FilterLoad(message_bloom::FilterLoad::decoder())),
             9u8 => Ok(E::GetBlocks(message_blockdata::GetBlocksMessage::decoder())),
             10u8 => Ok(E::GetBlockTxn(bip152::BlockTransactionsRequest::decoder())),
@@ -1676,7 +1701,7 @@ impl V2NetworkMessageDecoder {
             12u8 => Ok(E::GetHeaders(message_blockdata::GetHeadersMessage::decoder())),
             13u8 => Ok(E::Headers(HeadersMessage::decoder())),
             14u8 => Ok(E::Inv(InventoryPayload::decoder())),
-            15u8 => Ok(E::Empty(CommandString::try_from("mempool").map_err(|_| err)?)),
+            15u8 => Ok(E::MemPool),
             16u8 => Ok(E::MerkleBlock(MerkleBlock::decoder())),
             17u8 => Ok(E::NotFound(InventoryPayload::decoder())),
             18u8 => Ok(E::Ping(Ping::decoder())),
@@ -1690,28 +1715,9 @@ impl V2NetworkMessageDecoder {
             26u8 => Ok(E::GetCFCheckpt(message_filter::GetCFCheckpt::decoder())),
             27u8 => Ok(E::CFCheckpt(message_filter::CFCheckpt::decoder())),
             28u8 => Ok(E::AddrV2(AddrV2Payload::decoder())),
+            37u8 => Ok(E::Feature(Feature::decoder())),
             id => Err(V2NetworkMessageDecoderError::UnknownShortId(id)),
-        })
-        .map(NetworkMessageDecoder::from_inner)
-    }
-
-    /// Creates a payload decoder from a command string (for short ID == 0).
-    fn payload_decoder_from_command(command: CommandString) -> NetworkMessageDecoder {
-        use encoding::Decode as _;
-        use NetworkMessageDecoderInner as E;
-
-        NetworkMessageDecoder::from_inner(match command.as_ref() {
-            "version" => E::Version(message_network::VersionMessage::decoder()),
-            "verack" | "sendheaders" | "getaddr" | "wtxidrelay" | "sendaddrv2" => E::Empty(command),
-            "alert" => E::Alert(message_network::Alert::decoder()),
-            "reject" => E::Reject(message_network::Reject::decoder()),
-            "sendtxrcncl" => E::SendTxRcnCl(SendTxRcnCl::decoder()),
-            _ => E::Unknown {
-                command,
-                remaining: 0, // no payload length, buffer all bytes until end().
-                buffer: Vec::new(),
-            },
-        })
+        }
     }
 }
 
@@ -1764,7 +1770,7 @@ impl encoding::Decoder for V2NetworkMessageDecoder {
                             let command = command_string
                                 .end()
                                 .map_err(V2NetworkMessageDecoderError::Command)?;
-                            let payload_decoder = Self::payload_decoder_from_command(command);
+                            let payload_decoder = NetworkMessageDecoder::from_command(command);
                             self.state = V2NetworkMessageDecoderState::Payload(payload_decoder);
                         }
                         _ => unreachable!("we know we're in the Second state"),
@@ -1837,6 +1843,24 @@ pub mod error {
 
     use internals::write_err;
 
+    use crate::bip152::{
+        BlockTransactionsDecoderError, BlockTransactionsRequestDecoderError,
+        HeaderAndShortIdsDecoderError,
+    };
+    use crate::bip434::error::FeatureDecoderError;
+    use crate::merkle_tree::MerkleBlockDecoderError;
+    use crate::message_blockdata::{GetBlocksMessageDecoderError, GetHeadersMessageDecoderError};
+    use crate::message_bloom::{FilterAddDecoderError, FilterLoadDecoderError};
+    use crate::message_compact_blocks::SendCmpctDecoderError;
+    use crate::message_erlay::error::SendTxRcnClDecoderError;
+    use crate::message_filter::{
+        CFCheckptDecoderError, CFHeadersDecoderError, CFilterDecoderError,
+        GetCFCheckptDecoderError, GetCFHeadersDecoderError, GetCFiltersDecoderError,
+    };
+    use crate::message_network::{AlertDecoderError, RejectDecoderError, VersionMessageDecoderError};
+    use primitives::block::BlockDecoderError;
+    use primitives::transaction::TransactionDecoderError;
+
     /// Error decoding a [`CommandString`].
     ///
     /// [`CommandString`]: super::CommandString
@@ -1852,7 +1876,7 @@ pub mod error {
     impl fmt::Display for CommandStringDecoderError {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
-                Self::UnexpectedEof(e) => write!(f, "unexpected end of data: {}", e),
+                Self::UnexpectedEof(e) => write_err!(f, "unexpected end of data"; e),
                 Self::NotAscii => write!(f, "command string must be ASCII"),
             }
         }
@@ -2031,12 +2055,12 @@ pub mod error {
     pub enum FeeFilterDecoderError {
         /// Unexpected end of data.
         UnexpectedEof(encoding::UnexpectedEofError),
-        /// Fee rate value is out of valid range (must be in the range 0 to [`Amount::MAX_MONEY`]).
+        /// Fee rate value is out of valid range (must be in the range 0 to [`Amount::MAX`]).
         ///
         /// If an error of this variant is thrown while decoding a `V1NetworkMessage`, the message
         /// should be ignored.
         ///
-        /// [`Amount::MAX_MONEY`]: units::Amount::MAX_MONEY
+        /// [`Amount::MAX`]: units::Amount::MAX
         InvalidFeeRate(u64),
     }
 
@@ -2063,6 +2087,127 @@ pub mod error {
         }
     }
 
+    /// Error decoding a network message payload.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct NetworkMessageDecoderError(pub(super) NetworkMessageDecoderErrorInner);
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(super) enum NetworkMessageDecoderErrorInner {
+        Version(VersionMessageDecoderError),
+        Addr(AddrPayloadDecoderError),
+        Inv(InventoryPayloadDecoderError),
+        GetData(InventoryPayloadDecoderError),
+        NotFound(InventoryPayloadDecoderError),
+        GetBlocks(GetBlocksMessageDecoderError),
+        GetHeaders(GetHeadersMessageDecoderError),
+        Tx(TransactionDecoderError),
+        Block(BlockDecoderError),
+        Headers(HeadersMessageDecoderError),
+        Ping(PingDecoderError),
+        Pong(PongDecoderError),
+        MerkleBlock(MerkleBlockDecoderError),
+        FilterLoad(FilterLoadDecoderError),
+        FilterAdd(FilterAddDecoderError),
+        GetCFilters(GetCFiltersDecoderError),
+        CFilter(CFilterDecoderError),
+        GetCFHeaders(GetCFHeadersDecoderError),
+        CFHeaders(CFHeadersDecoderError),
+        GetCFCheckpt(GetCFCheckptDecoderError),
+        CFCheckpt(CFCheckptDecoderError),
+        SendCmpct(SendCmpctDecoderError),
+        CmpctBlock(HeaderAndShortIdsDecoderError),
+        GetBlockTxn(BlockTransactionsRequestDecoderError),
+        BlockTxn(BlockTransactionsDecoderError),
+        Alert(AlertDecoderError),
+        Reject(RejectDecoderError),
+        FeeFilter(FeeFilterDecoderError),
+        AddrV2(AddrV2PayloadDecoderError),
+        SendTxRcnCl(SendTxRcnClDecoderError),
+        Feature(FeatureDecoderError),
+        /// Buffer for an unknown message exceeds the maximum allowed message size.
+        UnknownTooLarge,
+    }
+
+    impl fmt::Display for NetworkMessageDecoderError {
+        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            match self.0 {
+                NetworkMessageDecoderErrorInner::Version(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::Addr(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::Inv(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::GetData(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::NotFound(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::GetBlocks(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::GetHeaders(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::Tx(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::Block(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::Headers(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::Ping(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::Pong(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::MerkleBlock(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::FilterLoad(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::FilterAdd(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::GetCFilters(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::CFilter(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::GetCFHeaders(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::CFHeaders(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::GetCFCheckpt(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::CFCheckpt(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::SendCmpct(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::CmpctBlock(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::GetBlockTxn(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::BlockTxn(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::Alert(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::Reject(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::FeeFilter(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::AddrV2(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::SendTxRcnCl(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::Feature(ref e) => write_err!(f, "error decoding message payload"; e),
+                NetworkMessageDecoderErrorInner::UnknownTooLarge =>
+                    write!(f, "payload exceeds maximum allowed message size"),
+            }
+        }
+    }
+
+    #[cfg(feature = "std")]
+    impl std::error::Error for NetworkMessageDecoderError {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            match self.0 {
+                NetworkMessageDecoderErrorInner::Version(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::Addr(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::Inv(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::GetData(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::NotFound(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::GetBlocks(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::GetHeaders(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::Tx(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::Block(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::Headers(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::Ping(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::Pong(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::MerkleBlock(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::FilterLoad(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::FilterAdd(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::GetCFilters(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::CFilter(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::GetCFHeaders(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::CFHeaders(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::GetCFCheckpt(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::CFCheckpt(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::SendCmpct(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::CmpctBlock(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::GetBlockTxn(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::BlockTxn(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::Alert(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::Reject(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::FeeFilter(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::AddrV2(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::SendTxRcnCl(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::Feature(ref e) => Some(e),
+                NetworkMessageDecoderErrorInner::UnknownTooLarge => None,
+            }
+        }
+    }
+
     /// Error decoding a raw network message.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct V1NetworkMessageDecoderError(pub(super) V1NetworkMessageDecoderErrorInner);
@@ -2074,7 +2219,7 @@ pub mod error {
         /// Payload length exceeds maximum allowed message size.
         PayloadTooLarge,
         /// Error decoding the message payload.
-        Payload,
+        Payload(NetworkMessageDecoderError),
         /// Message checksum did not match the one reported in the message header.
         InvalidChecksum { expected: [u8; 4], actual: [u8; 4] },
         /// Bytes decoded by the payload decoder do not match the declared payload length.
@@ -2090,8 +2235,8 @@ pub mod error {
                 V1NetworkMessageDecoderErrorInner::PayloadTooLarge => {
                     write!(f, "payload length exceeds maximum allowed message size")
                 }
-                V1NetworkMessageDecoderErrorInner::Payload => {
-                    write!(f, "error decoding message payload")
+                V1NetworkMessageDecoderErrorInner::Payload(ref e) => {
+                    write_err!(f, "error decoding message payload"; e)
                 }
                 V1NetworkMessageDecoderErrorInner::InvalidChecksum { expected: ref e, actual: ref a } => write!(
                     f,
@@ -2110,7 +2255,7 @@ pub mod error {
             match self.0 {
                 V1NetworkMessageDecoderErrorInner::Header(ref e) => Some(e),
                 V1NetworkMessageDecoderErrorInner::PayloadTooLarge => None,
-                V1NetworkMessageDecoderErrorInner::Payload => None,
+                V1NetworkMessageDecoderErrorInner::Payload(ref e) => Some(e),
                 V1NetworkMessageDecoderErrorInner::InvalidChecksum { expected: _, actual: _ } =>
                     None,
                 V1NetworkMessageDecoderErrorInner::PayloadLengthMismatch { .. } => None,
@@ -2126,7 +2271,7 @@ pub mod error {
         /// Error decoding the command string.
         Command(CommandStringDecoderError),
         /// Error decoding the message payload.
-        Payload(V1NetworkMessageDecoderError),
+        Payload(NetworkMessageDecoderError),
         /// Unknown short ID value.
         UnknownShortId(u8),
     }
@@ -2316,6 +2461,7 @@ mod test {
     use alloc::vec;
     use std::net::Ipv4Addr;
 
+    use encoding::Decoder;
     use hex::hex;
     use primitives::transaction::{Transaction, Txid};
     use primitives::{Block, BlockHash};
@@ -2324,6 +2470,7 @@ mod test {
     use super::*;
     use crate::address::{AddrV2, Address};
     use crate::bip152::BlockTransactionsRequest;
+    use crate::bip434::FeatureData;
     use crate::message_blockdata::{BlockLocator, GetBlocksMessage, GetHeadersMessage, Inventory};
     use crate::message_bloom::{BloomFlags, FilterAdd, FilterLoad};
     use crate::message_compact_blocks::SendCmpct;
@@ -2460,7 +2607,7 @@ mod test {
                 reason: "Cause".into(),
                 hash: hash([255u8; 32]),
             }),
-            NetworkMessage::FeeFilter(FeeFilter::from(FeeRate::BROADCAST_MIN)),
+            NetworkMessage::FeeFilter(FeeFilter::from(FeeRate::from_sat_per_vb_u32(1))),
             NetworkMessage::WtxidRelay,
             NetworkMessage::AddrV2(AddrV2Payload(vec![AddrV2Message {
                 addr: AddrV2::Ipv4(Ipv4Addr::new(127, 0, 0, 1)),
@@ -2477,6 +2624,10 @@ mod test {
             NetworkMessage::BlockTxn(blocktxn),
             NetworkMessage::SendCmpct(SendCmpct { send_compact: true, version: 8333 }),
             NetworkMessage::SendTxRcnCl(SendTxRcnCl::from_salt(224)),
+            NetworkMessage::Feature(Feature {
+                feature_id: "featureid".parse().unwrap(),
+                feature_data: FeatureData::new(Vec::new()).unwrap(),
+            }),
         ];
 
         for msg in &msgs {
@@ -2807,7 +2958,7 @@ mod test {
         let data = hex!("010101010101");
 
         let mut decoder =
-            NetworkMessageDecoder::new(CommandString::try_from("unknown").unwrap(), 6);
+            NetworkMessageDecoder::from_command(CommandString::try_from("unknown").unwrap());
         let _ = decoder.push_bytes(&mut data.as_slice());
         let decoded = decoder.end().unwrap();
 
@@ -2817,18 +2968,16 @@ mod test {
 
     #[test]
     fn fee_filter_decode_edge_cases() {
-        let max_money = units::Amount::MAX_MONEY.to_sat();
+        let max_money = units::Amount::MAX.to_sat();
 
-        // 0 to Amount::MAX_MONEY is valid
+        // 0 to Amount::MAX is valid
         let bytes = 0u64.to_le_bytes();
         assert_eq!(
             encoding::decode_from_slice::<FeeFilter>(&bytes).unwrap(),
             FeeFilter(FeeRate::ZERO)
         );
         let bytes = max_money.to_le_bytes();
-        let max_feerate = FeeFilter(
-            FeeRate::from_sat_per_kvb(1).checked_mul(Amount::MAX_MONEY.to_sat()).unwrap(),
-        );
+        let max_feerate = FeeFilter(FeeRate::from_sat_per_kvb(Amount::MAX.to_sat()).unwrap());
         assert_eq!(encoding::decode_from_slice::<FeeFilter>(&bytes).unwrap(), max_feerate);
 
         // Invalid cases
@@ -2859,6 +3008,22 @@ mod test {
     }
 
     #[test]
+    #[rustfmt::skip]
+    fn sendcmpct_v1_network_message_with_invalid_mode_bit() {
+        // Wire data has a non-canonical `send_compact` (0x12 instead of 0x01 or 0).
+        let raw_msg = [
+            0xf9, 0xbe, 0xb4, 0xd9,
+            0x73, 0x65, 0x6e, 0x64, 0x63, 0x6d, 0x70, 0x63, 0x74, 0x00, 0x00, 0x00,
+            0x09, 0x00, 0x00, 0x00,
+            0xf9, 0x9c, 0x95, 0x43,
+            0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x0c, // Mode byte (0x12)
+        ];
+
+        let msg = encoding::decode_from_slice::<V1NetworkMessage>(&raw_msg);
+        assert!(msg.is_err());
+    }
+
+    #[test]
     #[rustfmt::skip] // Keep readable byte layout with comments.
     fn v1_message_rejects_invalid_checksum_with_noncanonical_encoding() {
         // Derived from a fuzzer crash case, a SendCmpct message with a non-canonical
@@ -2875,5 +3040,75 @@ mod test {
 
         encoding::decode_from_slice::<V1NetworkMessage>(&malformed_v1_message)
             .expect_err("Message with invalid payload checksum should be rejected");
+    }
+
+    #[test]
+    fn v1_decoder_clamps_to_header_payload_length() {
+        // The V1 decoder must clamp input to the header's
+        // declared payload_len, preventing the inner payload decoder from
+        // consuming bytes past the boundary.
+
+        // Encode a valid V1 ping (8-byte payload), then tamper the header to
+        // declare payload_len=0. The Ping decoder needs 8 bytes for a u64
+        // nonce; the clamp must prevent it from consuming any of them.
+        let msg = V1NetworkMessage::new(Magic::BITCOIN, NetworkMessage::Ping(Ping(42)));
+        let mut raw = encoding::encode_to_vec(&msg);
+
+        // Overwrite payload_len (bytes 16..20) from 8 to 0.
+        raw[16..20].copy_from_slice(&0u32.to_le_bytes());
+        // Recompute checksum (bytes 20..24) over the empty declared payload.
+        let checksum = sha256d::Hash::hash(&[]).to_byte_array();
+        raw[20..24].copy_from_slice(&checksum[..4]);
+
+        let mut decoder = V1NetworkMessageDecoder::default();
+        let mut bytes: &[u8] = &raw;
+        let _ = decoder.push_bytes(&mut bytes);
+
+        // Only the 24-byte header may be consumed; the 8-byte ping payload
+        // must remain unconsumed past the payload_len=0 boundary.
+        assert_eq!(
+            bytes.len(),
+            8,
+            "decoder left {} bytes unconsumed, expected 8 (ping payload)",
+            bytes.len()
+        );
+    }
+
+    #[test]
+    fn v2_unknown_message_roundtrip() {
+        let cmd = CommandString::try_from("somecmd").unwrap();
+        let payload = vec![1, 2, 3, 4, 5];
+        let msg = V2NetworkMessage::new(NetworkMessage::Unknown { command: cmd, payload });
+        let encoded = encoding::encode_to_vec(&msg);
+        let decoded = encoding::decode_from_slice::<V2NetworkMessage>(&encoded).unwrap();
+        assert_eq!(decoded, msg);
+    }
+
+    #[test]
+    fn unknown_payload_rejects_over_max_msg_size() {
+        let cmd = CommandString::try_from("somecmd").unwrap();
+        let mut decoder = NetworkMessageDecoder::Unknown { command: cmd, buffer: Vec::new() };
+
+        // Exactly at the limit is accepted.
+        let bytes_at_limit = vec![0u8; MAX_MSG_SIZE];
+        let mut bytes: &[u8] = &bytes_at_limit;
+        assert!(decoder.push_bytes(&mut bytes).is_ok());
+        assert!(bytes.is_empty());
+
+        // One byte past the limit must fail.
+        let mut bytes: &[u8] = &[0u8; 1];
+        assert!(decoder.push_bytes(&mut bytes).is_err());
+
+        // A fresh decoder at the exact limit should buffer and complete.
+        let cmd2 = CommandString::try_from("cmd2").unwrap();
+        let mut decoder2 = NetworkMessageDecoder::Unknown { command: cmd2, buffer: Vec::new() };
+        let exact_bytes = vec![0u8; MAX_MSG_SIZE];
+        let mut bytes2: &[u8] = &exact_bytes;
+        assert!(decoder2.push_bytes(&mut bytes2).is_ok());
+        let msg = decoder2.end().unwrap();
+        match msg {
+            NetworkMessage::Unknown { payload, .. } => assert_eq!(payload.len(), MAX_MSG_SIZE),
+            _ => panic!("wrong message variant"),
+        }
     }
 }

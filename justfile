@@ -3,45 +3,37 @@ alias ulf := update-lock-files
 _default:
   @just --list
 
-# Install necessary dev tools on system.
-[group('system')]
-tools:
-  @{{justfile_directory()}}/contrib/ensure-maintainer-tools.sh
+build:
+  nix build
 
-# Install workspace toolchains.
-[group('system')]
-@toolchains: tools
-  RBMT_LOG_LEVEL=quiet cargo rbmt toolchains > /dev/null
+check:
+  nix flake check
 
-# Setup rbmt and run with given args.
-@rbmt *args: toolchains
-  RBMT_LOG_LEVEL=quiet cargo rbmt {{args}}
+develop:
+  nix develop
 
-# Format workspace.
-@fmt: (rbmt "fmt")
+fmt:
+  nix fmt
 
-# Check for API changes.
-check-api: (rbmt "api")
+update:
+  nix flake update
 
-# Update the recent and minimal lock files.
-@update-lock-files: (rbmt "lock")
+test:
+  nix develop --command cargo test --workspace
 
-# Query the current API.
+lint:
+  nix develop --command cargo clippy --workspace --exclude bitcoin-fuzz --all-targets
+
+update-lock-files:
+  nix develop --command cargo rbmt lock
+
+check-error-reexports:
+  {{justfile_directory()}}/contrib/check-error-reexports.sh
+
 [group('scripts')]
 @query-api crate command:
- {{justfile_directory()}}/contrib/api.sh $1 $2
+  {{justfile_directory()}}/contrib/api.sh $1 $2
 
-# Install githooks.
-[group('scripts')]
-githooks-install:
- {{justfile_directory()}}/contrib/copy-githooks.sh
-
-# Remove githooks.
-[group('scripts')]
-githooks-remove:
- {{justfile_directory()}}/contrib/copy-githooks.sh -r
-
-# Generate a dependency tree for workspace crates.
 [group('scripts')]
 gen-dep-tree:
   {{justfile_directory()}}/contrib/gen-dep-tree.sh

@@ -23,9 +23,6 @@
 //! }
 //! ```
 
-use core::convert::Infallible;
-use core::fmt;
-
 pub mod as_sat_per_kwu_floor {
     //! Serialize and deserialize [`FeeRate`] denominated in satoshis per 1000 weight units.
     //!
@@ -33,7 +30,7 @@ pub mod as_sat_per_kwu_floor {
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use crate::{Amount, FeeRate};
+    use crate::FeeRate;
 
     #[inline]
     pub fn serialize<S: Serializer>(f: &FeeRate, s: S) -> Result<S::Ok, S::Error> {
@@ -42,12 +39,14 @@ pub mod as_sat_per_kwu_floor {
 
     #[inline]
     pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<FeeRate, D::Error> {
-        let sat = u64::deserialize(d)?;
-        FeeRate::from_per_kwu(
-            Amount::from_sat(sat).map_err(|_| serde::de::Error::custom("amount out of range"))?,
-        )
-        .into_result()
-        .map_err(|_| serde::de::Error::custom("fee rate too big for sats/kwu"))
+        use crate::serde::de::Error;
+
+        let sat_per_kwu = u64::deserialize(d)?;
+        FeeRate::from_sat_per_kwu(sat_per_kwu).into_result().map_err(|_| {
+            let unexpected = serde::de::Unexpected::Unsigned(sat_per_kwu);
+            let expected = &"non-negative integer up to 4611686018427387";
+            D::Error::invalid_value(unexpected, expected)
+        })
     }
 
     pub mod opt {
@@ -57,17 +56,14 @@ pub mod as_sat_per_kwu_floor {
 
         use core::fmt;
 
-        use serde::{de, Deserializer, Serializer};
+        use serde::{de, Deserializer, Serialize, Serializer};
 
         use crate::FeeRate;
 
         #[inline]
         #[allow(clippy::ref_option)] // API forced by serde.
         pub fn serialize<S: Serializer>(f: &Option<FeeRate>, s: S) -> Result<S::Ok, S::Error> {
-            match *f {
-                Some(f) => s.serialize_some(&f.to_sat_per_kwu_floor()),
-                None => s.serialize_none(),
-            }
+            f.map(FeeRate::to_sat_per_kwu_floor).serialize(s)
         }
 
         pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<Option<FeeRate>, D::Error> {
@@ -82,6 +78,14 @@ pub mod as_sat_per_kwu_floor {
 
                 #[inline]
                 fn visit_none<E>(self) -> Result<Self::Value, E>
+                where
+                    E: de::Error,
+                {
+                    Ok(None)
+                }
+
+                #[inline]
+                fn visit_unit<E>(self) -> Result<Self::Value, E>
                 where
                     E: de::Error,
                 {
@@ -114,6 +118,7 @@ pub mod as_sat_per_kwu_floor {
 
         use crate::FeeRate;
 
+        #[inline]
         pub fn serialize<S: Serializer>(f: &[FeeRate], s: S) -> Result<S::Ok, S::Error> {
             s.collect_seq(f.iter().map(|rate| rate.to_sat_per_kwu_floor()))
         }
@@ -133,11 +138,17 @@ pub mod as_sat_per_kwu_floor {
                 where
                     A: SeqAccess<'de>,
                 {
-                    #[derive(Deserialize)]
-                    #[serde(transparent)]
-                    struct Wrapper(#[serde(with = "super")] FeeRate);
+                    struct Wrapper(FeeRate);
 
-                    let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                    impl<'de> Deserialize<'de> for Wrapper {
+                        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                            super::deserialize(d).map(Wrapper)
+                        }
+                    }
+
+                    let mut out = Vec::with_capacity(
+                        internals::serde::cautious_size_hint::<FeeRate>(seq.size_hint()),
+                    );
                     while let Some(wrapped) = seq.next_element::<Wrapper>()? {
                         out.push(wrapped.0);
                     }
@@ -184,17 +195,14 @@ pub mod as_sat_per_vb_floor {
 
         use core::fmt;
 
-        use serde::{de, Deserializer, Serializer};
+        use serde::{de, Deserializer, Serialize, Serializer};
 
         use crate::fee_rate::FeeRate;
 
         #[inline]
         #[allow(clippy::ref_option)] // API forced by serde.
         pub fn serialize<S: Serializer>(f: &Option<FeeRate>, s: S) -> Result<S::Ok, S::Error> {
-            match *f {
-                Some(f) => s.serialize_some(&f.to_sat_per_vb_floor()),
-                None => s.serialize_none(),
-            }
+            f.map(FeeRate::to_sat_per_vb_floor).serialize(s)
         }
 
         pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<Option<FeeRate>, D::Error> {
@@ -209,6 +217,14 @@ pub mod as_sat_per_vb_floor {
 
                 #[inline]
                 fn visit_none<E>(self) -> Result<Self::Value, E>
+                where
+                    E: de::Error,
+                {
+                    Ok(None)
+                }
+
+                #[inline]
+                fn visit_unit<E>(self) -> Result<Self::Value, E>
                 where
                     E: de::Error,
                 {
@@ -242,6 +258,7 @@ pub mod as_sat_per_vb_floor {
 
         use crate::FeeRate;
 
+        #[inline]
         pub fn serialize<S: Serializer>(f: &[FeeRate], s: S) -> Result<S::Ok, S::Error> {
             s.collect_seq(f.iter().map(|rate| rate.to_sat_per_vb_floor()))
         }
@@ -261,11 +278,17 @@ pub mod as_sat_per_vb_floor {
                 where
                     A: SeqAccess<'de>,
                 {
-                    #[derive(Deserialize)]
-                    #[serde(transparent)]
-                    struct Wrapper(#[serde(with = "super")] FeeRate);
+                    struct Wrapper(FeeRate);
 
-                    let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                    impl<'de> Deserialize<'de> for Wrapper {
+                        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                            super::deserialize(d).map(Wrapper)
+                        }
+                    }
+
+                    let mut out = Vec::with_capacity(
+                        internals::serde::cautious_size_hint::<FeeRate>(seq.size_hint()),
+                    );
                     while let Some(wrapped) = seq.next_element::<Wrapper>()? {
                         out.push(wrapped.0);
                     }
@@ -312,17 +335,14 @@ pub mod as_sat_per_vb_ceil {
 
         use core::fmt;
 
-        use serde::{de, Deserializer, Serializer};
+        use serde::{de, Deserializer, Serialize, Serializer};
 
         use crate::fee_rate::FeeRate;
 
         #[inline]
         #[allow(clippy::ref_option)] // API forced by serde.
         pub fn serialize<S: Serializer>(f: &Option<FeeRate>, s: S) -> Result<S::Ok, S::Error> {
-            match *f {
-                Some(f) => s.serialize_some(&f.to_sat_per_vb_ceil()),
-                None => s.serialize_none(),
-            }
+            f.map(FeeRate::to_sat_per_vb_ceil).serialize(s)
         }
 
         pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<Option<FeeRate>, D::Error> {
@@ -337,6 +357,14 @@ pub mod as_sat_per_vb_ceil {
 
                 #[inline]
                 fn visit_none<E>(self) -> Result<Self::Value, E>
+                where
+                    E: de::Error,
+                {
+                    Ok(None)
+                }
+
+                #[inline]
+                fn visit_unit<E>(self) -> Result<Self::Value, E>
                 where
                     E: de::Error,
                 {
@@ -370,6 +398,7 @@ pub mod as_sat_per_vb_ceil {
 
         use crate::FeeRate;
 
+        #[inline]
         pub fn serialize<S: Serializer>(f: &[FeeRate], s: S) -> Result<S::Ok, S::Error> {
             s.collect_seq(f.iter().map(|rate| rate.to_sat_per_vb_ceil()))
         }
@@ -389,11 +418,17 @@ pub mod as_sat_per_vb_ceil {
                 where
                     A: SeqAccess<'de>,
                 {
-                    #[derive(Deserialize)]
-                    #[serde(transparent)]
-                    struct Wrapper(#[serde(with = "super")] FeeRate);
+                    struct Wrapper(FeeRate);
 
-                    let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                    impl<'de> Deserialize<'de> for Wrapper {
+                        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                            super::deserialize(d).map(Wrapper)
+                        }
+                    }
+
+                    let mut out = Vec::with_capacity(
+                        internals::serde::cautious_size_hint::<FeeRate>(seq.size_hint()),
+                    );
                     while let Some(wrapped) = seq.next_element::<Wrapper>()? {
                         out.push(wrapped.0);
                     }
@@ -403,29 +438,5 @@ pub mod as_sat_per_vb_ceil {
 
             d.deserialize_seq(VisitVec)
         }
-    }
-}
-
-/// Overflow occurred while deserializing fee rate per virtual byte.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct OverflowError;
-
-impl From<Infallible> for OverflowError {
-    fn from(never: Infallible) -> Self { match never {} }
-}
-
-impl fmt::Display for OverflowError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "overflow occurred while deserializing fee rate per virtual byte")
-    }
-}
-
-#[cfg(feature = "std")]
-impl std::error::Error for OverflowError {
-    #[inline]
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        let Self {} = self;
-        None
     }
 }

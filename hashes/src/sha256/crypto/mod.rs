@@ -6,6 +6,7 @@
 #![allow(clippy::many_single_char_names)]
 
 #[cfg(target_arch = "aarch64")]
+#[cfg(target_endian = "little")]
 #[cfg(any(feature = "cpufeatures", feature = "std"))]
 mod arm_sha2;
 
@@ -27,32 +28,32 @@ use super::{HashEngine, Midstate, BLOCK_SIZE};
 
 #[cfg(feature = "cpufeatures")]
 #[cfg(target_arch = "aarch64")]
-// cpufeatures crate internally uses `u8::max_value()` which will be deprecated.
+#[cfg(target_endian = "little")]
+// cpufeatures crate internally uses deprecated `u8::max_value()`.
 // See: https://docs.rs/cpufeatures/0.2.17/src/cpufeatures/lib.rs.html#161
-#[allow(deprecated_in_future)]
+#[allow(deprecated, deprecated_in_future)]
 mod cpuid_sha256_aarch64 {
     cpufeatures::new!(inner, "sha2");
     pub fn get() -> bool { inner::get() }
 }
 #[cfg(feature = "cpufeatures")]
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-// cpufeatures crate internally uses `u8::max_value()` which will be deprecated.
 // See: https://docs.rs/cpufeatures/0.2.17/src/cpufeatures/lib.rs.html#161
-#[allow(deprecated_in_future)]
+#[allow(deprecated, deprecated_in_future)]
 mod cpuid_sha256_x86 {
     cpufeatures::new!(inner, "sha", "sse2", "ssse3", "sse4.1");
     pub fn get() -> bool { inner::get() }
 }
 #[cfg(feature = "cpufeatures")]
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[allow(deprecated_in_future)]
+#[allow(deprecated, deprecated_in_future)]
 mod cpuid_sse41_x86 {
     cpufeatures::new!(inner, "sse2", "ssse3", "sse4.1");
     pub fn get() -> bool { inner::get() }
 }
 #[cfg(feature = "cpufeatures")]
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[allow(deprecated_in_future)]
+#[allow(deprecated, deprecated_in_future)]
 mod cpuid_avx2_x86 {
     cpufeatures::new!(inner, "avx", "avx2");
     pub fn get() -> bool { inner::get() }
@@ -149,17 +150,21 @@ impl Midstate {
         w
     }
 
-    pub(super) const fn compute_midstate_unoptimized(bytes: &[u8], finalize: bool) -> Self {
-        let mut state = [
-            0x6a09e667u32,
-            0xbb67ae85,
-            0x3c6ef372,
-            0xa54ff53a,
-            0x510e527f,
-            0x9b05688c,
-            0x1f83d9ab,
-            0x5be0cd19,
-        ];
+    #[rustfmt::skip]
+    const fn bytes_to_state(&self) -> [u32; 8] {
+        const fn be_bytes_to_u32(bytes: &[u8], offs: usize) -> u32 {
+            u32::from_be_bytes([bytes[offs], bytes[offs + 1], bytes[offs + 2], bytes[offs + 3]])
+        }
+        [
+            be_bytes_to_u32(&self.bytes, 0), be_bytes_to_u32(&self.bytes, 4),
+            be_bytes_to_u32(&self.bytes, 8), be_bytes_to_u32(&self.bytes, 12),
+            be_bytes_to_u32(&self.bytes, 16), be_bytes_to_u32(&self.bytes, 20),
+            be_bytes_to_u32(&self.bytes, 24), be_bytes_to_u32(&self.bytes, 28),
+        ]
+    }
+
+    pub(super) const fn update_midstate_unoptimized(self, bytes: &[u8], finalize: bool) -> Self {
+        let mut state = self.bytes_to_state();
 
         let num_chunks = (bytes.len() + 9).div_ceil(64);
         let mut chunk = 0;
@@ -294,7 +299,7 @@ impl Midstate {
             output[i * 4 + 3] = (state[i + 0] >> 0) as u8;
             i += 1;
         }
-        Self { bytes: output, bytes_hashed: bytes.len() as u64 }
+        Self { bytes: output, bytes_hashed: self.bytes_hashed + bytes.len() as u64 }
     }
 }
 
@@ -324,6 +329,7 @@ impl HashEngine {
 
         #[cfg(feature = "std")]
         #[cfg(target_arch = "aarch64")]
+        #[cfg(target_endian = "little")]
         {
             if std::arch::is_aarch64_feature_detected!("sha2") {
                 unsafe { arm_sha2::process_blocks(state, blocks) };
@@ -333,6 +339,7 @@ impl HashEngine {
 
         #[cfg(feature = "cpufeatures")]
         #[cfg(target_arch = "aarch64")]
+        #[cfg(target_endian = "little")]
         {
             if cpuid_sha256_aarch64::get() {
                 unsafe { arm_sha2::process_blocks(state, blocks) };
@@ -383,6 +390,7 @@ impl HashEngine {
         // 2-way ARM SHA2
         #[cfg(feature = "std")]
         #[cfg(target_arch = "aarch64")]
+        #[cfg(target_endian = "little")]
         {
             if std::arch::is_aarch64_feature_detected!("sha2") {
                 while count - i >= 2 {
@@ -396,6 +404,7 @@ impl HashEngine {
 
         #[cfg(feature = "cpufeatures")]
         #[cfg(target_arch = "aarch64")]
+        #[cfg(target_endian = "little")]
         {
             if cpuid_sha256_aarch64::get() {
                 while count - i >= 2 {

@@ -16,10 +16,12 @@ use hashes::{sha256d, HashEngine};
 #[cfg(not(feature = "alloc"))]
 use internals::array_vec::ArrayVec;
 
+#[doc(no_inline)]
+pub use self::error::{TxMerkleNodeDecoderError, WitnessMerkleNodeDecoderError};
 #[doc(inline)]
 pub use crate::hash_types::{
-    TxMerkleNode, TxMerkleNodeDecoder, TxMerkleNodeDecoderError, TxMerkleNodeEncoder,
-    WitnessMerkleNode,
+    TxMerkleNode, TxMerkleNodeDecoder, TxMerkleNodeEncoder, WitnessMerkleNode,
+    WitnessMerkleNodeDecoder, WitnessMerkleNodeEncoder,
 };
 use crate::hash_types::{Txid, Wtxid};
 use crate::transaction::TxIdentifier;
@@ -37,24 +39,26 @@ pub(crate) trait MerkleNode: Copy + PartialEq {
     /// The hash (TXID or WTXID) of a transaction in the tree.
     type Leaf: TxIdentifier;
 
-    /// Convert a hash to a leaf node of the tree.
+    /// Converts a hash to a leaf node of the tree.
     fn from_leaf(leaf: Self::Leaf) -> Self;
-    /// Combine two nodes to get a single node. The final node of a tree is called the "root".
+    /// Combines two nodes to get a single node. The final node of a tree is called the "root".
     #[must_use]
     fn combine(&self, other: &Self) -> Self;
 
-    /// Given an iterator of leaves, compute the Merkle root.
+    /// Computes the Merkle root from an iterator of leaves.
     ///
-    /// Returns `None` if the iterator was empty, or if the transaction list contains
-    /// consecutive duplicates which would trigger CVE 2012-2459. Blocks with duplicate
+    /// # Returns
+    ///
+    /// [`None`] if the iterator was empty, or if the transaction list contains
+    /// consecutive duplicates which would trigger CVE-2012-2459. Blocks with duplicate
     /// transactions will always be invalid, so there is no harm in us refusing to
-    /// compute their merkle roots.
+    /// compute their Merkle roots.
     ///
-    /// Also returns `None` if the `alloc` feature is disabled and `iter` has more than
+    /// Also returns [`None`] if the `alloc` feature is disabled and `iter` has more than
     /// 32,767 transactions.
     ///
     /// Unless you are certain your transaction list is nonempty and has no duplicates,
-    /// you should not unwrap the `Option` returned by this method!
+    /// you should not unwrap the [`Option`] returned by this method!
     fn calculate_root<I: Iterator<Item = Self::Leaf>>(iter: I) -> Option<Self> {
         {
             #[cfg(feature = "alloc")]
@@ -77,7 +81,7 @@ pub(crate) trait MerkleNode: Copy + PartialEq {
                     if left.1 == right.1 {
                         // Reject duplicate trees since they are guaranteed-invalid (Bitcoin does
                         // not allow duplicate transactions in block) but can be used to confuse
-                        // nodes about legitimate blocks. See CVE 2012-2459 and the block comment
+                        // nodes about legitimate blocks. See CVE-2012-2459 and the block comment
                         // below.
                         return None;
                     }
@@ -89,7 +93,7 @@ pub(crate) trait MerkleNode: Copy + PartialEq {
             // ...then, deal with incomplete trees. Bitcoin does a weird thing in
             // which it doubles-up nodes of the tree to fill out the tree, rather
             // than treating incomplete branches specially. This makes this tree
-            // construction vulnerable to collisions (see CVE 2012-2459).
+            // construction vulnerable to collisions (see CVE-2012-2459).
             //
             // (It is also vulnerable to collisions because it does not distinguish
             // between internal nodes and transactions, but collisions of this
@@ -122,7 +126,7 @@ fn calculate_root_batched(mut nodes: Vec<[u8; 32]>) -> Option<[u8; 32]> {
     }
 
     while nodes.len() > 1 {
-        // check consecutive duplicates which would trigger CVE 2012-245
+        // check consecutive duplicates which would trigger CVE-2012-2459
         for pair in nodes.chunks_exact(2) {
             if pair[0] == pair[1] {
                 return None;
@@ -159,8 +163,10 @@ fn calculate_root_batched(mut nodes: Vec<[u8; 32]>) -> Option<[u8; 32]> {
 // provided methods in the trait definition.
 impl MerkleNode for TxMerkleNode {
     type Leaf = Txid;
+    #[inline]
     fn from_leaf(leaf: Self::Leaf) -> Self { Self::from_byte_array(leaf.to_byte_array()) }
 
+    #[inline]
     fn combine(&self, other: &Self) -> Self {
         let mut encoder = sha256d::Hash::engine();
         encoder.input(self.as_byte_array());
@@ -177,8 +183,10 @@ impl MerkleNode for TxMerkleNode {
 }
 impl MerkleNode for WitnessMerkleNode {
     type Leaf = Wtxid;
+    #[inline]
     fn from_leaf(leaf: Self::Leaf) -> Self { Self::from_byte_array(leaf.to_byte_array()) }
 
+    #[inline]
     fn combine(&self, other: &Self) -> Self {
         let mut encoder = sha256d::Hash::engine();
         encoder.input(self.as_byte_array());
@@ -192,6 +200,12 @@ impl MerkleNode for WitnessMerkleNode {
         let nodes: Vec<[u8; 32]> = iter.map(Wtxid::to_byte_array).collect();
         calculate_root_batched(nodes).map(Self::from_byte_array)
     }
+}
+
+/// Error types for the Merkle tree module.
+pub mod error {
+    #[doc(inline)]
+    pub use crate::hash_types::{TxMerkleNodeDecoderError, WitnessMerkleNodeDecoderError};
 }
 
 #[cfg(test)]
@@ -211,9 +225,8 @@ mod tests {
     #[test]
     fn tx_merkle_node_single_leaf() {
         let (leaf, node) = make_leaf_node(1);
-        let root = TxMerkleNode::calculate_root([leaf].into_iter());
-        assert!(root.is_some(), "Root should exist for a single leaf");
-        assert_eq!(root.unwrap(), node, "Root should equal the leaf node");
+        let root = TxMerkleNode::calculate_root([leaf]);
+        assert_eq!(root, Some(node));
     }
 
     #[test]
@@ -222,28 +235,21 @@ mod tests {
         let (leaf2, node2) = make_leaf_node(2);
         let combined = node1.combine(&node2);
 
-        let root = TxMerkleNode::calculate_root([leaf1, leaf2].into_iter());
-        assert_eq!(
-            root.unwrap(),
-            combined,
-            "Root of two leaves should equal combine of the two leaf nodes"
-        );
+        let root = TxMerkleNode::calculate_root([leaf1, leaf2]);
+        assert_eq!(root, Some(combined));
     }
 
     #[test]
     fn tx_merkle_node_duplicate_leaves() {
         let leaf = Txid::from_byte_array([3; 32]);
-        // Duplicate transaction list should be rejected (CVE 2012‑2459).
-        let root = TxMerkleNode::calculate_root([leaf, leaf].into_iter());
-        assert!(root.is_none(), "Duplicate leaves should return None");
+        // Duplicate transaction list should be rejected (CVE-2012-2459).
+        let root = TxMerkleNode::calculate_root([leaf, leaf]);
+        assert_eq!(root, None);
     }
 
     #[test]
     fn tx_merkle_node_empty() {
-        assert!(
-            TxMerkleNode::calculate_root([].into_iter()).is_none(),
-            "Empty iterator should return None"
-        );
+        assert_eq!(TxMerkleNode::calculate_root([]), None);
     }
 
     #[test]
@@ -268,9 +274,7 @@ mod tests {
         let subtree_cd = subtree_c.combine(&subtree_d);
         let expected = subtree_ab.combine(&subtree_cd);
 
-        let root = TxMerkleNode::calculate_root(
-            [leaf1, leaf2, leaf3, leaf4, leaf5, leaf6, leaf7].into_iter(),
-        );
+        let root = TxMerkleNode::calculate_root([leaf1, leaf2, leaf3, leaf4, leaf5, leaf6, leaf7]);
         assert_eq!(root, Some(expected));
     }
 
@@ -292,7 +296,7 @@ mod tests {
         // Take the final node, which should be the root of the full tree.
         let expected = level.pop().unwrap();
 
-        let root = TxMerkleNode::calculate_root(leaves.into_iter());
+        let root = TxMerkleNode::calculate_root(leaves);
         assert_eq!(root, Some(expected));
     }
 
@@ -321,75 +325,17 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
-    fn test_merkle_root_batched() {
-        use alloc::vec::Vec;
-
-        // copy of `MerkleNode::calculate_root` (stack-based) implementation to test against the new batched approach
-        fn stack_based_root<I: Iterator<Item = Txid>>(iter: I) -> Option<TxMerkleNode> {
-            let mut stack = Vec::<(usize, TxMerkleNode)>::with_capacity(32);
-
-            for (mut n, leaf) in iter.enumerate() {
-                stack.push((0, TxMerkleNode::from_leaf(leaf)));
-
-                while n & 1 == 1 {
-                    let right = stack.pop().unwrap();
-                    let left = stack.pop().unwrap();
-                    if left.1 == right.1 {
-                        return None;
-                    }
-                    debug_assert_eq!(left.0, right.0);
-                    stack.push((left.0 + 1, left.1.combine(&right.1)));
-                    n >>= 1;
-                }
-            }
-
-            while stack.len() > 1 {
-                let mut right = stack.pop().unwrap();
-                let left = stack.pop().unwrap();
-                while right.0 != left.0 {
-                    assert!(right.0 < left.0);
-                    right = (right.0 + 1, right.1.combine(&right.1)); // combine with self
-                }
-                stack.push((left.0 + 1, left.1.combine(&right.1)));
-            }
-
-            stack.pop().map(|(_, h)| h)
-        }
-
-        fn make_leaves(count: usize) -> Vec<Txid> {
-            (0..count as u32)
-                .map(|i| {
-                    let mut buf = [0u8; 32];
-                    buf[..4].copy_from_slice(&i.to_le_bytes());
-                    Txid::from_byte_array(buf)
-                })
-                .collect()
-        }
-
-        // test odd and even count
-        for size in [32, 33] {
-            let leaves = make_leaves(size);
-            let got = TxMerkleNode::calculate_root(leaves.iter().copied());
-            let expected = stack_based_root(leaves.iter().copied());
-            assert_eq!(got, expected);
-        }
-    }
-
-    #[test]
     fn witness_merkle_node_single_leaf() {
         let leaf = Wtxid::from_byte_array([1; 32]);
-        let root = WitnessMerkleNode::calculate_root([leaf].into_iter());
-        assert!(root.is_some(), "Root should exist for a single witness leaf");
-        let node = WitnessMerkleNode::from_leaf(leaf);
-        assert_eq!(root.unwrap(), node, "Root should equal the leaf node");
+        let root = WitnessMerkleNode::calculate_root([leaf]);
+        assert_eq!(root, Some(WitnessMerkleNode::from_leaf(leaf)));
     }
 
     #[test]
     fn witness_merkle_node_duplicate_leaves() {
         let leaf = Wtxid::from_byte_array([2; 32]);
-        let root = WitnessMerkleNode::calculate_root([leaf, leaf].into_iter());
-        assert!(root.is_none(), "Duplicate witness leaves should return None");
+        let root = WitnessMerkleNode::calculate_root([leaf, leaf]);
+        assert_eq!(root, None);
     }
 
     // The tests below exercise the default trait `MerkleNode::calculate_root`
@@ -456,6 +402,18 @@ mod tests {
 
     #[test]
     fn calculate_root_seven_leaves_unbalanced() { assert_roots_match(&[1, 2, 3, 4, 5, 6, 7]); }
+
+    #[test]
+    fn calculate_root_thirty_two_leaves() {
+        let leaves: [u8; 32] = core::array::from_fn(|i| i as u8);
+        assert_roots_match(&leaves);
+    }
+
+    #[test]
+    fn calculate_root_thirty_three_leaves_unbalanced() {
+        let leaves: [u8; 33] = core::array::from_fn(|i| i as u8);
+        assert_roots_match(&leaves);
+    }
 
     #[test]
     fn calculate_root_correct_root_value() {

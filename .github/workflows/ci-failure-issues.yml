@@ -3,9 +3,11 @@ name: CI Failure Issues
 on:
   workflow_run:  # zizmor: ignore[dangerous-triggers]
     workflows:
-      - Fuzz
+      - Fuzz (from scratch)
+      - Fuzz (corpus)
       - Kani CI
       - Miri
+      - Audit
     types:
       - completed
     branches:
@@ -31,9 +33,11 @@ jobs:
             const workflow = run.name;
             const marker = `<!-- ci-failure-key:${workflow} -->`;
             const workflowFiles = {
-              "Fuzz": "cron-daily-fuzz.yml",
+              "Fuzz (from scratch)": "cron-daily-fuzz.yml",
+              "Fuzz (corpus)": "corpus-fuzzing.yml",
               "Kani CI": "cron-daily-kani.yml",
               "Miri": "cron-daily-miri.yml",
+              "Audit": "cron-daily-audit.yml",
             };
 
             const formatTs = iso => {
@@ -66,8 +70,11 @@ jobs:
               per_page: 100,
             });
 
+            // Only trust issues opened by this workflow
             const existing = issues.find(issue =>
-              !issue.pull_request && issue.body && issue.body.includes(marker)
+              !issue.pull_request &&
+              issue.user?.login === "github-actions[bot]" &&
+              issue.body && issue.body.includes(marker)
             );
 
             if (run.conclusion === "failure" && !existing) {

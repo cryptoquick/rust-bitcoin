@@ -6,17 +6,34 @@ use super::{PushBytes, Script, ScriptBuf};
 use crate::opcodes::Opcode;
 use crate::prelude::Vec;
 
-/// An Object which can be used to construct a script piece by piece.
+/// An object which can be used to construct a script piece by piece.
 ///
 /// # Panics
 ///
-/// `Builder` is backed by [`ScriptBuf`] and inherits its panic behavior. This means that
+/// [`Builder`] is backed by [`ScriptBuf`] and inherits its panic behavior. This means that
 /// attempting to construct scripts larger than `isize::MAX` bytes will panic.
+///
+/// # Examples
+///
+/// ```rust
+/// use bitcoin_primitives::opcodes::all::{OP_CHECKSIG, OP_DUP, OP_EQUALVERIFY, OP_HASH160};
+/// use bitcoin_primitives::script::{Builder, ScriptPubKeyBuf};
+///
+/// let script: ScriptPubKeyBuf = Builder::new()
+///     .push_opcode(OP_DUP)
+///     .push_opcode(OP_HASH160)
+///     .push_slice([0xab; 20])
+///     .push_opcode(OP_EQUALVERIFY)
+///     .push_opcode(OP_CHECKSIG)
+///     .into_script();
+///
+/// assert!(script.is_p2pkh());
+/// ```
 #[derive(PartialEq, Eq, Clone)]
 pub struct Builder<T>(ScriptBuf<T>);
 
 impl<T> Builder<T> {
-    /// Constructs a new empty script.
+    /// Constructs a new builder for an empty script.
     #[inline]
     pub const fn new() -> Self { Self(ScriptBuf::new()) }
 
@@ -50,15 +67,15 @@ impl<T> Builder<T> {
 
     /// Adds a single opcode to the script.
     #[must_use]
-    pub fn push_opcode(mut self, data: Opcode) -> Self {
-        self.0.push_opcode(data);
+    pub fn push_opcode(mut self, op: Opcode) -> Self {
+        self.0.push_opcode(op);
         self
     }
 
-    /// Converts the `Builder` into `ScriptBuf`.
+    /// Converts the [`Builder`] into [`ScriptBuf`].
     pub fn into_script(self) -> ScriptBuf<T> { self.0 }
 
-    /// Returns the internal script
+    /// Returns the internal script.
     pub fn as_script(&self) -> &Script<T> { &self.0 }
 }
 
@@ -79,7 +96,9 @@ impl<T> fmt::Display for Builder<T> {
 }
 
 impl<T> fmt::Debug for Builder<T> {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::Display::fmt(self, f) }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_tuple("Builder").field(&self.0).finish()
+    }
 }
 
 #[cfg(test)]

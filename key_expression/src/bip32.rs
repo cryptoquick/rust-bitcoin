@@ -5,8 +5,11 @@
 //! Implementation of BIP-0032 hierarchical deterministic wallets, as defined
 //! at <https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki>.
 
+#[cfg(feature = "alloc")]
 use alloc::vec;
+#[cfg(feature = "alloc")]
 use alloc::vec::Vec;
+#[cfg(feature = "alloc")]
 use core::ops::Index;
 use core::str::FromStr;
 use core::{fmt, slice};
@@ -14,6 +17,7 @@ use core::{fmt, slice};
 #[cfg(feature = "arbitrary")]
 use arbitrary::{Arbitrary, Unstructured};
 use crypto::key::{FullPublicKey, Keypair, PrivateKey, XOnlyPublicKey};
+use crypto::secp256k1;
 use hashes::{hash160, hash_newtype, sha256, sha512, Hash, HashEngine, Hmac, HmacEngine};
 use internals::array::ArrayExt;
 use network::NetworkKind;
@@ -22,14 +26,14 @@ use network::NetworkKind;
 #[doc(no_inline)]
 pub use self::error::{
     CannotDeriveHardenedChildError, DeriveXpubError, IndexOutOfRangeError,
-    InvalidBase58PayloadLengthError, InvalidSeedLengthError, MaximumDepthExceededError,
+    InvalidSeedLengthError, InvalidXkeyPartsError, MaximumDepthExceededError,
     ParseAbsoluteDerivationPathError, ParseChildNumberError, ParseRelativeDerivationPathError,
-    ParseXprivError, ParseXpubError, XkeyDecodeError, XprivDecodeError, XpubDecodeError
+    ParseXprivError, ParseXpubError, XkeyDecodeError, XprivDecodeError, XpubDecodeError,
 };
 
-/// Version bytes for extended public keys on the Bitcoin network.
+/// Version bytes for extended public keys on Bitcoin Mainnet.
 const VERSION_BYTES_MAINNET_PUBLIC: [u8; 4] = [0x04, 0x88, 0xB2, 0x1E];
-/// Version bytes for extended private keys on the Bitcoin network.
+/// Version bytes for extended private keys on Bitcoin Mainnet.
 const VERSION_BYTES_MAINNET_PRIVATE: [u8; 4] = [0x04, 0x88, 0xAD, 0xE4];
 /// Version bytes for extended public keys on any of the testnet networks.
 const VERSION_BYTES_TESTNETS_PUBLIC: [u8; 4] = [0x04, 0x35, 0x87, 0xCF];
@@ -47,7 +51,7 @@ pub type ExtendedPrivKey = Xpriv;
 /// A chain code
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ChainCode([u8; 32]);
-impl_array_newtype!(ChainCode, u8, 32);
+impl_array_newtype!(ChainCode, u8, 32, #[cfg(feature = "alloc")]);
 crate::impl_array_newtype_stringify!(ChainCode, 32);
 
 impl ChainCode {
@@ -57,6 +61,7 @@ impl ChainCode {
 
     /// Copies the underlying bytes into a new `Vec`.
     #[inline]
+    #[cfg(feature = "alloc")]
     #[deprecated(since = "TBD", note = "use to_vec instead")]
     pub fn to_bytes(self) -> alloc::vec::Vec<u8> { self.to_vec() }
 }
@@ -64,7 +69,7 @@ impl ChainCode {
 /// A fingerprint
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Fingerprint([u8; 4]);
-impl_array_newtype!(Fingerprint, u8, 4);
+impl_array_newtype!(Fingerprint, u8, 4, #[cfg(feature = "alloc")]);
 crate::impl_array_newtype_stringify!(Fingerprint, 4);
 
 hash_newtype! {
@@ -157,26 +162,30 @@ impl_bip32_seed_from_array!(
 );
 
 /// Extended private key
+///
+/// Read metadata through the getters. Use checked [`Self::from_parts`] construction and
+/// [`Self::to_parts`] for component access, including the raw private key.
+///
+/// `Debug` hides only the private-key field; metadata, including the chain code, remains visible.
 #[derive(Copy, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "std", derive(Debug))]
 pub struct Xpriv {
     /// The network this key is to be used on
-    pub network: NetworkKind,
+    network: NetworkKind,
     /// How many derivations this key is from the master (which is 0)
-    pub depth: u8,
+    depth: u8,
     /// Fingerprint of the parent key (0 for master)
-    pub parent_fingerprint: Fingerprint,
+    parent_fingerprint: Fingerprint,
     /// Child number of the key used to derive from parent (0 for master)
-    pub child_number: ChildNumber,
+    child_number: ChildNumber,
     /// Private key
-    pub private_key: secp256k1::SecretKey,
+    private_key: secp256k1::SecretKey,
     /// Chain code
-    pub chain_code: ChainCode,
+    chain_code: ChainCode,
 }
+#[cfg(feature = "alloc")]
 #[cfg(feature = "serde")]
 internals::serde_string_impl!(Xpriv, "a BIP-0032 extended private key");
 
-#[cfg(not(feature = "std"))]
 impl fmt::Debug for Xpriv {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.debug_struct("Xpriv")
@@ -191,23 +200,103 @@ impl fmt::Debug for Xpriv {
 }
 
 /// Extended public key
+///
+/// Read metadata through the getters. Use checked [`Self::from_parts`] construction and
+/// [`Self::to_parts`] for component access, including the raw public key.
 #[derive(Copy, Clone, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
 pub struct Xpub {
     /// The network kind this key is to be used on
-    pub network: NetworkKind,
+    network: NetworkKind,
     /// How many derivations this key is from the master (which is 0)
-    pub depth: u8,
+    depth: u8,
     /// Fingerprint of the parent key
-    pub parent_fingerprint: Fingerprint,
+    parent_fingerprint: Fingerprint,
     /// Child number of the key used to derive from parent (0 for master)
-    pub child_number: ChildNumber,
+    child_number: ChildNumber,
     /// Public key
-    pub public_key: secp256k1::PublicKey,
+    public_key: secp256k1::PublicKey,
     /// Chain code
-    pub chain_code: ChainCode,
+    chain_code: ChainCode,
 }
+#[cfg(feature = "alloc")]
 #[cfg(feature = "serde")]
 internals::serde_string_impl!(Xpub, "a BIP-0032 extended public key");
+
+/// Unchecked components of an [`Xpriv`].
+///
+/// [`Xpriv::from_parts`] checks master-key metadata, but does not verify ancestry or derivation.
+/// `Debug` hides only the private-key field; metadata, including the chain code, remains visible.
+///
+/// # Examples
+///
+/// ```
+/// use bitcoin_key_expression::bip32::{Xpriv, XprivParts};
+/// use bitcoin_key_expression::secp256k1::SecretKey;
+///
+/// let key: Xpriv = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi".parse().unwrap();
+/// let parts = XprivParts {
+///     private_key: SecretKey::from_secret_bytes([1; 32]).unwrap(),
+///     ..key.to_parts()
+/// };
+/// let rebuilt = Xpriv::from_parts(parts).unwrap();
+/// assert_eq!(rebuilt.to_parts(), parts);
+/// ```
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub struct XprivParts {
+    /// The network this key is to be used on.
+    pub network: NetworkKind,
+    /// The number of derivations from the master key.
+    pub depth: u8,
+    /// Fingerprint of the parent key (zero for a master key).
+    pub parent_fingerprint: Fingerprint,
+    /// Child number used to derive this key (normal zero for a master key).
+    pub child_number: ChildNumber,
+    /// Private key.
+    pub private_key: secp256k1::SecretKey,
+    /// Chain code.
+    pub chain_code: ChainCode,
+}
+
+impl fmt::Debug for XprivParts {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("XprivParts")
+            .field("network", &self.network)
+            .field("depth", &self.depth)
+            .field("parent_fingerprint", &self.parent_fingerprint)
+            .field("child_number", &self.child_number)
+            .field("chain_code", &self.chain_code)
+            .field("private_key", &"[SecretKey]")
+            .finish()
+    }
+}
+
+/// Unchecked components of an [`Xpub`].
+///
+/// [`Xpub::from_parts`] checks master-key metadata, but does not verify ancestry or derivation.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub struct XpubParts {
+    /// The network this key is to be used on.
+    pub network: NetworkKind,
+    /// The number of derivations from the master key.
+    pub depth: u8,
+    /// Fingerprint of the parent key (zero for a master key).
+    pub parent_fingerprint: Fingerprint,
+    /// Child number used to derive this key (normal zero for a master key).
+    pub child_number: ChildNumber,
+    /// Public key.
+    pub public_key: secp256k1::PublicKey,
+    /// Chain code.
+    pub chain_code: ChainCode,
+}
+
+/// Tweak data for deriving a BIP-0032 child xpub.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub struct XpubChildTweak {
+    /// The scalar added to the parent public key to derive the child public key.
+    pub tweak: secp256k1::Scalar,
+    /// The derived child chain code.
+    pub chain_code: ChainCode,
+}
 
 /// Flag with the hardened bit turned on.
 const HARDENED_FLAG: u32 = 1 << 31;
@@ -405,12 +494,15 @@ impl serde::Serialize for ChildNumber {
 }
 
 /// A relative BIP-0032 derivation path.
+#[cfg(feature = "alloc")]
 #[derive(Default, Clone, PartialEq, Eq, Ord, PartialOrd, Hash)]
 pub struct RelativeDerivationPath(Vec<ChildNumber>);
 
+#[cfg(feature = "alloc")]
 #[cfg(feature = "serde")]
 internals::serde_string_impl!(RelativeDerivationPath, "a relative BIP-0032 derivation path");
 
+#[cfg(feature = "alloc")]
 impl<I> Index<I> for RelativeDerivationPath
 where
     Vec<ChildNumber>: Index<I>,
@@ -421,18 +513,22 @@ where
     fn index(&self, index: I) -> &Self::Output { &self.0[index] }
 }
 
+#[cfg(feature = "alloc")]
 impl From<Vec<ChildNumber>> for RelativeDerivationPath {
     fn from(numbers: Vec<ChildNumber>) -> Self { Self(numbers) }
 }
 
+#[cfg(feature = "alloc")]
 impl From<RelativeDerivationPath> for Vec<ChildNumber> {
     fn from(path: RelativeDerivationPath) -> Self { path.0 }
 }
 
+#[cfg(feature = "alloc")]
 impl<'a> From<&'a [ChildNumber]> for RelativeDerivationPath {
     fn from(numbers: &'a [ChildNumber]) -> Self { Self(numbers.to_vec()) }
 }
 
+#[cfg(feature = "alloc")]
 impl core::iter::FromIterator<ChildNumber> for RelativeDerivationPath {
     fn from_iter<T>(iter: T) -> Self
     where
@@ -442,6 +538,7 @@ impl core::iter::FromIterator<ChildNumber> for RelativeDerivationPath {
     }
 }
 
+#[cfg(feature = "alloc")]
 #[allow(clippy::into_iter_without_iter)]
 impl<'a> core::iter::IntoIterator for &'a RelativeDerivationPath {
     type Item = &'a ChildNumber;
@@ -449,10 +546,12 @@ impl<'a> core::iter::IntoIterator for &'a RelativeDerivationPath {
     fn into_iter(self) -> Self::IntoIter { self.0.iter() }
 }
 
+#[cfg(feature = "alloc")]
 impl AsRef<[ChildNumber]> for RelativeDerivationPath {
     fn as_ref(&self) -> &[ChildNumber] { &self.0 }
 }
 
+#[cfg(feature = "alloc")]
 impl FromStr for RelativeDerivationPath {
     type Err = ParseRelativeDerivationPathError;
 
@@ -487,12 +586,15 @@ impl FromStr for RelativeDerivationPath {
 ///
 /// [PR #2451]: https://github.com/rust-bitcoin/rust-bitcoin/pull/2451
 /// [PR #2677]: https://github.com/rust-bitcoin/rust-bitcoin/pull/2677
+#[cfg(feature = "alloc")]
 #[derive(Debug, Clone, PartialEq, Eq, Ord, PartialOrd, Hash)]
 pub struct AbsoluteDerivationPath(RelativeDerivationPath);
 
+#[cfg(feature = "alloc")]
 #[cfg(feature = "serde")]
 internals::serde_string_impl!(AbsoluteDerivationPath, "an absolute BIP-0032 derivation path");
 
+#[cfg(feature = "alloc")]
 impl AbsoluteDerivationPath {
     /// Returns the absolute derivation path for a master key.
     pub fn master() -> Self { Self(RelativeDerivationPath::default()) }
@@ -520,10 +622,12 @@ impl AbsoluteDerivationPath {
     pub fn join<T: AsRef<[ChildNumber]>>(&self, path: T) -> Self { Self(self.0.join(path)) }
 }
 
+#[cfg(feature = "alloc")]
 impl Default for AbsoluteDerivationPath {
     fn default() -> Self { Self::master() }
 }
 
+#[cfg(feature = "alloc")]
 impl FromStr for AbsoluteDerivationPath {
     type Err = ParseAbsoluteDerivationPathError;
 
@@ -549,6 +653,7 @@ impl FromStr for AbsoluteDerivationPath {
     }
 }
 
+#[cfg(feature = "alloc")]
 impl fmt::Display for AbsoluteDerivationPath {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str("m")?;
@@ -564,10 +669,12 @@ impl fmt::Display for AbsoluteDerivationPath {
     }
 }
 
+#[cfg(feature = "alloc")]
 impl From<RelativeDerivationPath> for AbsoluteDerivationPath {
     fn from(path: RelativeDerivationPath) -> Self { Self(path) }
 }
 
+#[cfg(feature = "alloc")]
 impl From<AbsoluteDerivationPath> for RelativeDerivationPath {
     fn from(path: AbsoluteDerivationPath) -> Self { path.0 }
 }
@@ -576,11 +683,13 @@ impl From<AbsoluteDerivationPath> for RelativeDerivationPath {
 ///
 /// It is returned by the methods [`RelativeDerivationPath::children_from`],
 /// [`RelativeDerivationPath::normal_children`] and [`RelativeDerivationPath::hardened_children`].
+#[cfg(feature = "alloc")]
 pub struct RelativeDerivationPathIterator<'a> {
     base: &'a RelativeDerivationPath,
     next_child: Option<ChildNumber>,
 }
 
+#[cfg(feature = "alloc")]
 impl<'a> RelativeDerivationPathIterator<'a> {
     /// Starts a new [`RelativeDerivationPathIterator`] at the given child.
     pub fn start_from(path: &'a RelativeDerivationPath, start: ChildNumber) -> Self {
@@ -588,6 +697,7 @@ impl<'a> RelativeDerivationPathIterator<'a> {
     }
 }
 
+#[cfg(feature = "alloc")]
 impl Iterator for RelativeDerivationPathIterator<'_> {
     type Item = RelativeDerivationPath;
 
@@ -598,6 +708,7 @@ impl Iterator for RelativeDerivationPathIterator<'_> {
     }
 }
 
+#[cfg(feature = "alloc")]
 impl RelativeDerivationPath {
     /// Returns length of the derivation path
     pub fn len(&self) -> usize { self.0.len() }
@@ -662,7 +773,7 @@ impl RelativeDerivationPath {
         new_path
     }
 
-    /// Returns the derivation path as a vector of raw BIP-0032 u32 child numbers.
+    /// Returns the derivation path as a vector of raw BIP-0032 `u32` child numbers.
     /// Unhardened elements are copied as is.
     /// 0x80000000 is added to the hardened elements.
     ///
@@ -689,6 +800,7 @@ impl RelativeDerivationPath {
     }
 }
 
+#[cfg(feature = "alloc")]
 impl fmt::Display for RelativeDerivationPath {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let mut iter = self.0.iter();
@@ -711,15 +823,109 @@ impl fmt::Display for RelativeDerivationPath {
     }
 }
 
+#[cfg(feature = "alloc")]
 impl fmt::Debug for RelativeDerivationPath {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::Display::fmt(&self, f) }
 }
 
-/// Full information on the used extended public key: fingerprint of the
-/// master extended public key and a derivation path from it.
-pub type KeySource = (Fingerprint, RelativeDerivationPath);
+/// A key's origin: the master key fingerprint and the relative derivation path from it.
+///
+/// The fingerprint is an identifier, not authenticated proof of ancestry. The path has no `m`
+/// prefix; an empty path is valid and refers to the master key itself.
+///
+/// With `serde`, this uses the same `(fingerprint, path)` tuple representation as the former
+/// `KeySource` alias in both human-readable and binary formats, not a named-field object.
+///
+/// ```
+/// use bitcoin_key_expression::bip32::KeyOrigin;
+///
+/// let origin = KeyOrigin {
+///     fingerprint: "d34db33f".parse().unwrap(),
+///     path: "84'/0'/0'/0/1".parse().unwrap(),
+/// };
+/// assert_eq!(origin.path.len(), 5);
+/// ```
+#[cfg(feature = "alloc")]
+#[derive(Default, Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct KeyOrigin {
+    /// The master key's fingerprint.
+    pub fingerprint: Fingerprint,
+    /// The relative derivation path from the master key.
+    pub path: RelativeDerivationPath,
+}
+
+#[cfg(feature = "alloc")]
+#[cfg(feature = "serde")]
+impl serde::Serialize for KeyOrigin {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        (&self.fingerprint, &self.path).serialize(serializer)
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for KeyOrigin {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let (fingerprint, path) =
+            <(Fingerprint, RelativeDerivationPath)>::deserialize(deserializer)?;
+        Ok(Self { fingerprint, path })
+    }
+}
 
 impl Xpriv {
+    /// Constructs an extended private key from its components.
+    ///
+    /// Only master-key metadata is checked; ancestry and derivation are not verified.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if depth is zero and the parent fingerprint is nonzero or the child number
+    /// is not [`ChildNumber::ZERO_NORMAL`]. The fingerprint is checked first.
+    pub fn from_parts(parts: XprivParts) -> Result<Self, InvalidXkeyPartsError> {
+        validate_xkey_metadata(parts.depth, parts.parent_fingerprint, parts.child_number)?;
+        Ok(Self {
+            network: parts.network,
+            depth: parts.depth,
+            parent_fingerprint: parts.parent_fingerprint,
+            child_number: parts.child_number,
+            private_key: parts.private_key,
+            chain_code: parts.chain_code,
+        })
+    }
+
+    /// Returns the components of this extended private key, including the raw private key.
+    pub fn to_parts(self) -> XprivParts {
+        XprivParts {
+            network: self.network,
+            depth: self.depth,
+            parent_fingerprint: self.parent_fingerprint,
+            child_number: self.child_number,
+            private_key: self.private_key,
+            chain_code: self.chain_code,
+        }
+    }
+
+    /// Returns the network this key is to be used on.
+    pub fn network(&self) -> NetworkKind { self.network }
+
+    /// Returns the number of derivations from the master key.
+    pub fn depth(&self) -> u8 { self.depth }
+
+    /// Returns the parent key's fingerprint.
+    pub fn parent_fingerprint(&self) -> Fingerprint { self.parent_fingerprint }
+
+    /// Returns the child number used to derive this key.
+    pub fn child_number(&self) -> ChildNumber { self.child_number }
+
+    /// Returns a reference to the chain code.
+    pub fn chain_code(&self) -> &ChainCode { &self.chain_code }
+
     /// Constructs a new master key from a [`Bip32Seed`].
     #[allow(clippy::missing_panics_doc)]
     pub fn new_master(network: impl Into<NetworkKind>, seed: impl AsRef<Bip32Seed>) -> Self {
@@ -758,54 +964,27 @@ impl Xpriv {
     /// secret key representation.
     pub fn to_keypair(self) -> Keypair { Keypair::from_private_key(&self.to_private_key()) }
 
-    /// Derives an extended private key from a path.
-    ///
-    /// The `path` argument can be both of type `RelativeDerivationPath` or `Vec<ChildNumber>`.
-    ///
-    /// # Errors
-    ///
-    /// See [`derive_xpriv`].
-    ///
-    /// [`derive_xpriv`]: Xpriv::derive_xpriv
-    #[deprecated(since = "TBD", note = "use `derive_xpriv()` instead")]
-    pub fn derive_priv<P: AsRef<[ChildNumber]>>(
-        &self,
-        path: P,
-    ) -> Result<Self, MaximumDepthExceededError> {
-        self.derive_xpriv(path)
-    }
-
-    /// Derives an extended private key from a path.
-    ///
-    /// The `path` argument can be both of type `RelativeDerivationPath` or `Vec<ChildNumber>`.
+    /// Derives an extended private key child.
     ///
     /// # Errors
     ///
     /// Returns an error if the derived key exceeds the maximum key depth.
-    pub fn derive_xpriv<P: AsRef<[ChildNumber]>>(
+    #[allow(clippy::missing_panics_doc)]
+    pub fn derive_child(
         &self,
-        path: P,
+        child_number: ChildNumber,
     ) -> Result<Self, MaximumDepthExceededError> {
-        let mut sk: Self = *self;
-        for cnum in path.as_ref() {
-            sk = sk.ckd_priv(*cnum)?;
-        }
-        Ok(sk)
-    }
-
-    /// Private->Private child key derivation
-    fn ckd_priv(&self, i: ChildNumber) -> Result<Self, MaximumDepthExceededError> {
         let mut engine = HmacEngine::<sha512::HashEngine>::new(&self.chain_code[..]);
-        if i.is_normal() {
+        if child_number.is_normal() {
             // Non-hardened key: compute public data and use that.
             engine.input(&secp256k1::PublicKey::from_secret_key(&self.private_key).serialize()[..]);
         } else {
             // Hardened key: use only secret data to prevent public derivation.
             engine.input(&[0u8]);
-            engine.input(&self.private_key[..]);
+            engine.input(self.private_key.as_secret_bytes());
         }
 
-        engine.input(&u32::from(i).to_be_bytes());
+        engine.input(&u32::from(child_number).to_be_bytes());
         let hmac: Hmac<sha512::Hash> = engine.finalize();
         let sk = secp256k1::SecretKey::from_secret_bytes(
             *hmac.as_byte_array().split_array::<32, 32>().0,
@@ -818,10 +997,26 @@ impl Xpriv {
             network: self.network,
             depth: self.depth.checked_add(1).ok_or(MaximumDepthExceededError {})?,
             parent_fingerprint: self.fingerprint(),
-            child_number: i,
+            child_number,
             private_key: tweaked,
             chain_code: ChainCode::from_hmac(hmac),
         })
+    }
+
+    /// Derives an extended private key from a path.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the derived key exceeds the maximum key depth.
+    pub fn derive_from_path<P: AsRef<[ChildNumber]>>(
+        &self,
+        path: P,
+    ) -> Result<Self, MaximumDepthExceededError> {
+        let mut sk: Self = *self;
+        for cnum in path.as_ref() {
+            sk = sk.derive_child(*cnum)?;
+        }
+        Ok(sk)
     }
 
     /// Decodes an extended private key from binary data according to BIP-0032.
@@ -833,6 +1028,19 @@ impl Xpriv {
     /// * [`XprivDecodeError::InvalidPrivateKeyPrefix`] if the private key bytes don't start with zero.
     /// * [`XprivDecodeError::Secp256k1`] if the private key bytes are not a valid secp secret key.
     pub fn decode(data: &[u8]) -> Result<Self, XprivDecodeError> {
+        let data: &[u8; 78] = data
+            .try_into()
+            .map_err(|_| XkeyDecodeError::WrongExtendedKeyLength(data.len()))
+            .map_err(XprivDecodeError::Xkey)?;
+        Self::from_byte_array(data)
+    }
+
+    /// Decodes an extended private key from its 78-byte BIP-0032 encoding.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Xpriv::decode`], except that the length is checked by the type system.
+    pub fn from_byte_array(data: &[u8; 78]) -> Result<Self, XprivDecodeError> {
         let Common { network, depth, parent_fingerprint, child_number, chain_code, key } =
             Common::decode(data).map_err(XprivDecodeError::Xkey)?;
 
@@ -869,7 +1077,7 @@ impl Xpriv {
         ret[9..13].copy_from_slice(&u32::from(self.child_number).to_be_bytes());
         ret[13..45].copy_from_slice(&self.chain_code[..]);
         ret[45] = 0;
-        ret[46..78].copy_from_slice(&self.private_key[..]);
+        ret[46..78].copy_from_slice(self.private_key.as_secret_bytes());
         ret
     }
 
@@ -883,6 +1091,53 @@ impl Xpriv {
 }
 
 impl Xpub {
+    /// Constructs an extended public key from its components.
+    ///
+    /// Only master-key metadata is checked; ancestry and derivation are not verified.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if depth is zero and the parent fingerprint is nonzero or the child number
+    /// is not [`ChildNumber::ZERO_NORMAL`]. The fingerprint is checked first.
+    pub fn from_parts(parts: XpubParts) -> Result<Self, InvalidXkeyPartsError> {
+        validate_xkey_metadata(parts.depth, parts.parent_fingerprint, parts.child_number)?;
+        Ok(Self {
+            network: parts.network,
+            depth: parts.depth,
+            parent_fingerprint: parts.parent_fingerprint,
+            child_number: parts.child_number,
+            public_key: parts.public_key,
+            chain_code: parts.chain_code,
+        })
+    }
+
+    /// Returns the components of this extended public key, including the raw public key.
+    pub fn to_parts(self) -> XpubParts {
+        XpubParts {
+            network: self.network,
+            depth: self.depth,
+            parent_fingerprint: self.parent_fingerprint,
+            child_number: self.child_number,
+            public_key: self.public_key,
+            chain_code: self.chain_code,
+        }
+    }
+
+    /// Returns the network this key is to be used on.
+    pub fn network(&self) -> NetworkKind { self.network }
+
+    /// Returns the number of derivations from the master key.
+    pub fn depth(&self) -> u8 { self.depth }
+
+    /// Returns the parent key's fingerprint.
+    pub fn parent_fingerprint(&self) -> Fingerprint { self.parent_fingerprint }
+
+    /// Returns the child number used to derive this key.
+    pub fn child_number(&self) -> ChildNumber { self.child_number }
+
+    /// Returns a reference to the chain code.
+    pub fn chain_code(&self) -> &ChainCode { &self.chain_code }
+
     /// Constructs a new extended public key from an extended private key.
     #[deprecated(since = "TBD", note = "use `from_xpriv()` instead")]
     pub fn from_priv(sk: &Xpriv) -> Self { Self::from_xpriv(sk) }
@@ -915,32 +1170,47 @@ impl Xpub {
     /// the internal public key representation.
     pub fn to_x_only_public_key(self) -> XOnlyPublicKey { XOnlyPublicKey::from(self.public_key) }
 
-    /// Attempts to derive an extended public key from a path.
-    ///
-    /// The `path` argument can be any type implementing `AsRef<[ChildNumber]>`, such as `RelativeDerivationPath`, for instance.
+    /// Derives an extended public key child.
     ///
     /// # Errors
     ///
-    /// See [`derive_xpub`].
-    ///
-    /// [`derive_xpub`]: Xpub::derive_xpub
-    #[deprecated(since = "TBD", note = "use `derive_xpub()` instead")]
-    pub fn derive_pub<P: AsRef<[ChildNumber]>>(&self, path: P) -> Result<Self, DeriveXpubError> {
-        self.derive_xpub(path)
+    /// Returns an error if the given [`ChildNumber`] is hardened, or if next key exceeds the maximum
+    /// derivation depth.
+    #[allow(clippy::missing_panics_doc)]
+    pub fn derive_child(&self, child_number: ChildNumber) -> Result<Self, DeriveXpubError> {
+        let tweak = self
+            .derive_child_tweak(child_number)
+            .map_err(DeriveXpubError::CannotDeriveHardenedChild)?;
+        let tweaked =
+            self.public_key.add_exp_tweak(&tweak.tweak).expect("cryptographically unreachable");
+
+        Ok(Self {
+            network: self.network,
+            depth: self
+                .depth
+                .checked_add(1)
+                .ok_or(MaximumDepthExceededError {})
+                .map_err(DeriveXpubError::MaximumDepthExceeded)?,
+            parent_fingerprint: self.fingerprint(),
+            child_number,
+            public_key: tweaked,
+            chain_code: tweak.chain_code,
+        })
     }
 
-    /// Attempts to derive an extended public key from a path.
-    ///
-    /// The `path` argument can be any type implementing `AsRef<[ChildNumber]>`, such as
-    /// `RelativeDerivationPath`, for instance.
+    /// Derives an extended public key from a path.
     ///
     /// # Errors
     ///
-    /// Returns an error if any of the [`ChildNumber`]s are hardened.
-    pub fn derive_xpub<P: AsRef<[ChildNumber]>>(&self, path: P) -> Result<Self, DeriveXpubError> {
+    /// Returns an error if any of the [`ChildNumber`]s are hardened, or if any derived key exceeds
+    /// the maximum derivation depth.
+    pub fn derive_from_path<P: AsRef<[ChildNumber]>>(
+        &self,
+        path: P,
+    ) -> Result<Self, DeriveXpubError> {
         let mut pk: Self = *self;
         for cnum in path.as_ref() {
-            pk = pk.ckd_pub(*cnum)?;
+            pk = pk.derive_child(*cnum)?;
         }
         Ok(pk)
     }
@@ -951,10 +1221,10 @@ impl Xpub {
     ///
     /// Returns an error if the given [`ChildNumber`] is hardened.
     #[allow(clippy::missing_panics_doc)]
-    pub fn ckd_pub_tweak(
+    pub fn derive_child_tweak(
         &self,
         i: ChildNumber,
-    ) -> Result<(secp256k1::SecretKey, ChainCode), CannotDeriveHardenedChildError> {
+    ) -> Result<XpubChildTweak, CannotDeriveHardenedChildError> {
         if i.is_hardened() {
             return Err(CannotDeriveHardenedChildError {});
         }
@@ -969,33 +1239,7 @@ impl Xpub {
         )
         .expect("cryptographically unreachable");
         let chain_code = ChainCode::from_hmac(hmac);
-        Ok((private_key, chain_code))
-    }
-
-    /// Public->Public child key derivation
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the given [`ChildNumber`] is hardened, or if next key exceeds
-    /// the maximum derivation depth.
-    #[allow(clippy::missing_panics_doc)]
-    pub fn ckd_pub(&self, i: ChildNumber) -> Result<Self, DeriveXpubError> {
-        let (sk, chain_code) =
-            self.ckd_pub_tweak(i).map_err(DeriveXpubError::CannotDeriveHardenedChild)?;
-        let tweaked =
-            self.public_key.add_exp_tweak(&sk.into()).expect("cryptographically unreachable");
-
-        Ok(Self {
-            network: self.network,
-            depth: self
-                .depth
-                .checked_add(1)
-                .ok_or(DeriveXpubError::MaximumDepthExceeded(MaximumDepthExceededError {}))?,
-            parent_fingerprint: self.fingerprint(),
-            child_number: i,
-            public_key: tweaked,
-            chain_code,
-        })
+        Ok(XpubChildTweak { tweak: private_key.into(), chain_code })
     }
 
     /// Decodes an extended public key from binary data according to BIP-0032.
@@ -1006,6 +1250,19 @@ impl Xpub {
     /// * [`XpubDecodeError::UnknownVersion`] if the decoded network value is not main or testnet.
     /// * [`XpubDecodeError::Secp256k1`] if the public key bytes are not a valid secp public key.
     pub fn decode(data: &[u8]) -> Result<Self, XpubDecodeError> {
+        let data: &[u8; 78] = data
+            .try_into()
+            .map_err(|_| XkeyDecodeError::WrongExtendedKeyLength(data.len()))
+            .map_err(XpubDecodeError::Xkey)?;
+        Self::from_byte_array(data)
+    }
+
+    /// Decodes an extended public key from its 78-byte BIP-0032 encoding.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Xpub::decode`], except that the length is checked by the type system.
+    pub fn from_byte_array(data: &[u8; 78]) -> Result<Self, XpubDecodeError> {
         let Common { network, depth, parent_fingerprint, child_number, chain_code, key } =
             Common::decode(data).map_err(XpubDecodeError::Xkey)?;
 
@@ -1053,7 +1310,9 @@ impl Xpub {
 
 impl fmt::Display for Xpriv {
     fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
-        base58::Base58CkString::encode_unbounded(&self.encode()).fmt(fmt)
+        base58::Base58CkString::encode(&self.encode())
+            .expect("78 bytes encode to less than the length limit")
+            .fmt(fmt)
     }
 }
 
@@ -1061,13 +1320,7 @@ impl FromStr for Xpriv {
     type Err = ParseXprivError;
 
     fn from_str(inp: &str) -> Result<Self, ParseXprivError> {
-        let data = base58::decode_check(inp)?;
-
-        if data.len() != 78 {
-            return Err(ParseXprivError::InvalidBase58PayloadLength(
-                InvalidBase58PayloadLengthError { length: data.len() },
-            ));
-        }
+        let data = base58::decode_check_to_array::<78>(inp).map_err(ParseXprivError::Base58)?;
 
         Self::decode(&data).map_err(ParseXprivError::Decode)
     }
@@ -1075,7 +1328,9 @@ impl FromStr for Xpriv {
 
 impl fmt::Display for Xpub {
     fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
-        base58::Base58CkString::encode_unbounded(&self.encode()[..]).fmt(fmt)
+        base58::Base58CkString::encode(&self.encode())
+            .expect("78 bytes encode to less than the length limit")
+            .fmt(fmt)
     }
 }
 
@@ -1083,13 +1338,7 @@ impl FromStr for Xpub {
     type Err = ParseXpubError;
 
     fn from_str(inp: &str) -> Result<Self, ParseXpubError> {
-        let data = base58::decode_check(inp)?;
-
-        if data.len() != 78 {
-            return Err(ParseXpubError::InvalidBase58PayloadLength(
-                InvalidBase58PayloadLengthError { length: data.len() },
-            ));
-        }
+        let data = base58::decode_check_to_array::<78>(inp).map_err(ParseXpubError::Base58)?;
 
         Self::decode(&data).map_err(ParseXpubError::Decode)
     }
@@ -1101,6 +1350,24 @@ impl From<Xpub> for XKeyIdentifier {
 
 impl From<&Xpub> for XKeyIdentifier {
     fn from(key: &Xpub) -> Self { key.identifier() }
+}
+
+fn validate_xkey_metadata(
+    depth: u8,
+    parent_fingerprint: Fingerprint,
+    child_number: ChildNumber,
+) -> Result<(), InvalidXkeyPartsError> {
+    if depth == 0 {
+        if parent_fingerprint != Fingerprint::default() {
+            return Err(InvalidXkeyPartsError::NonZeroParentFingerprintForMasterKey(
+                parent_fingerprint,
+            ));
+        }
+        if child_number != ChildNumber::ZERO_NORMAL {
+            return Err(InvalidXkeyPartsError::NonZeroChildNumberForMasterKey(child_number));
+        }
+    }
+    Ok(())
 }
 
 // Helps unify decoding
@@ -1119,36 +1386,31 @@ impl Common {
     ///
     /// # Errors
     ///
-    /// * [`XkeyDecodeError::WrongExtendedKeyLength`] if the data is not the correct length.
     /// * [`XkeyDecodeError::NonZeroParentFingerprintForMasterKey`] if the depth is 0 and the master key
     ///   fingerprint is non-zero.
     /// * [`XkeyDecodeError::NonZeroChildNumberForMasterKey`] if the depth is 0 and the child number is
     ///   non-zero.
-    fn decode(data: &[u8]) -> Result<Self, XkeyDecodeError> {
-        let data: &[u8; 78] =
-            data.try_into().map_err(|_| XkeyDecodeError::WrongExtendedKeyLength(data.len()))?;
-
+    fn decode(data: &[u8; 78]) -> Result<Self, XkeyDecodeError> {
         let (&network, data) = data.split_array::<4, 74>();
         let (&depth, data) = data.split_first::<73>();
         let (&parent_fingerprint, data) = data.split_array::<4, 69>();
         let (&child_number, data) = data.split_array::<4, 65>();
         let (&chain_code, &key) = data.split_array::<32, 33>();
 
-        if depth == 0 {
-            if parent_fingerprint != [0u8; 4] {
-                return Err(XkeyDecodeError::NonZeroParentFingerprintForMasterKey);
-            }
-
-            if child_number != [0u8; 4] {
-                return Err(XkeyDecodeError::NonZeroChildNumberForMasterKey);
-            }
-        }
+        let parent_fingerprint = parent_fingerprint.into();
+        let child_number = u32::from_be_bytes(child_number).into();
+        validate_xkey_metadata(depth, parent_fingerprint, child_number).map_err(|e| match e {
+            InvalidXkeyPartsError::NonZeroParentFingerprintForMasterKey(_) =>
+                XkeyDecodeError::NonZeroParentFingerprintForMasterKey,
+            InvalidXkeyPartsError::NonZeroChildNumberForMasterKey(_) =>
+                XkeyDecodeError::NonZeroChildNumberForMasterKey,
+        })?;
 
         Ok(Self {
             network,
             depth,
-            parent_fingerprint: parent_fingerprint.into(),
-            child_number: u32::from_be_bytes(child_number).into(),
+            parent_fingerprint,
+            child_number,
             chain_code: chain_code.into(),
             key,
         })
@@ -1160,7 +1422,45 @@ pub mod error {
     use core::convert::Infallible;
     use core::fmt;
 
+    use crypto::secp256k1;
     use internals::write_err;
+
+    use super::{ChildNumber, Fingerprint};
+
+    /// Invalid metadata in the components of a BIP-0032 extended key.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[non_exhaustive]
+    pub enum InvalidXkeyPartsError {
+        /// Non-zero parent fingerprint for a master key (depth zero).
+        NonZeroParentFingerprintForMasterKey(Fingerprint),
+        /// Child number other than normal zero for a master key (depth zero).
+        NonZeroChildNumberForMasterKey(ChildNumber),
+    }
+
+    impl From<Infallible> for InvalidXkeyPartsError {
+        fn from(never: Infallible) -> Self { match never {} }
+    }
+
+    #[cfg(feature = "std")]
+    impl std::error::Error for InvalidXkeyPartsError {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            match self {
+                Self::NonZeroParentFingerprintForMasterKey(_) => None,
+                Self::NonZeroChildNumberForMasterKey(_) => None,
+            }
+        }
+    }
+
+    impl fmt::Display for InvalidXkeyPartsError {
+        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            match self {
+                Self::NonZeroParentFingerprintForMasterKey(fingerprint) =>
+                    write!(f, "non-zero parent fingerprint in master key: {}", fingerprint),
+                Self::NonZeroChildNumberForMasterKey(child_number) =>
+                    write!(f, "non-zero child number in master key: {}", child_number),
+            }
+        }
+    }
 
     /// Error decoding common fields of a BIP-0032 extended key.
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1296,9 +1596,7 @@ pub mod error {
     #[non_exhaustive]
     pub enum ParseXprivError {
         /// Base58 encoding error.
-        Base58(base58::Error),
-        /// Base58 decoded data was an invalid length.
-        InvalidBase58PayloadLength(InvalidBase58PayloadLengthError),
+        Base58(base58::DecodeCheckArrayError),
         /// Binary xpriv decode error.
         Decode(XprivDecodeError),
     }
@@ -1312,7 +1610,6 @@ pub mod error {
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             match self {
                 Self::Base58(ref e) => Some(e),
-                Self::InvalidBase58PayloadLength(ref e) => Some(e),
                 Self::Decode(ref e) => Some(e),
             }
         }
@@ -1322,14 +1619,9 @@ pub mod error {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
                 Self::Base58(ref e) => write_err!(f, "base58 encoding error"; e),
-                Self::InvalidBase58PayloadLength(ref e) => write_err!(f, "base58 payload"; e),
                 Self::Decode(ref e) => e.fmt(f),
             }
         }
-    }
-
-    impl From<base58::Error> for ParseXprivError {
-        fn from(e: base58::Error) -> Self { Self::Base58(e) }
     }
 
     /// Error parsing a base58check BIP-0032 xpub string.
@@ -1337,9 +1629,7 @@ pub mod error {
     #[non_exhaustive]
     pub enum ParseXpubError {
         /// Base58 encoding error.
-        Base58(base58::Error),
-        /// Base58 decoded data was an invalid length.
-        InvalidBase58PayloadLength(InvalidBase58PayloadLengthError),
+        Base58(base58::DecodeCheckArrayError),
         /// Binary xpub decode error.
         Decode(XpubDecodeError),
     }
@@ -1353,7 +1643,6 @@ pub mod error {
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             match self {
                 Self::Base58(ref e) => Some(e),
-                Self::InvalidBase58PayloadLength(ref e) => Some(e),
                 Self::Decode(ref e) => Some(e),
             }
         }
@@ -1363,20 +1652,15 @@ pub mod error {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
                 Self::Base58(ref e) => write_err!(f, "base58 encoding error"; e),
-                Self::InvalidBase58PayloadLength(ref e) => write_err!(f, "base58 payload"; e),
                 Self::Decode(ref e) => e.fmt(f),
             }
         }
     }
 
-    impl From<base58::Error> for ParseXpubError {
-        fn from(e: base58::Error) -> Self { Self::Base58(e) }
-    }
-
     /// Attempted to derive a child of depth 256 or higher.
     ///
     /// There is no way to encode such xkeys.
-    #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     #[non_exhaustive]
     pub struct MaximumDepthExceededError {}
 
@@ -1385,7 +1669,12 @@ pub mod error {
     }
 
     #[cfg(feature = "std")]
-    impl std::error::Error for MaximumDepthExceededError {}
+    impl std::error::Error for MaximumDepthExceededError {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            let Self {} = self;
+            None
+        }
+    }
 
     impl fmt::Display for MaximumDepthExceededError {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -1396,7 +1685,7 @@ pub mod error {
     /// Attempted to derive a hardened child from an xpub.
     ///
     /// You can only derive hardened children from xprivs.
-    #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     #[non_exhaustive]
     pub struct CannotDeriveHardenedChildError {}
 
@@ -1405,7 +1694,12 @@ pub mod error {
     }
 
     #[cfg(feature = "std")]
-    impl std::error::Error for CannotDeriveHardenedChildError {}
+    impl std::error::Error for CannotDeriveHardenedChildError {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            let Self {} = self;
+            None
+        }
+    }
 
     impl fmt::Display for CannotDeriveHardenedChildError {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -1414,7 +1708,7 @@ pub mod error {
     }
 
     /// Error deriving an extended public key.
-    #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     #[non_exhaustive]
     pub enum DeriveXpubError {
         /// Attempted to derive a hardened child from an xpub.
@@ -1581,42 +1875,8 @@ pub mod error {
         }
     }
 
-    /// Decoded base58 data was an invalid length.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct InvalidBase58PayloadLengthError {
-        /// The base58 payload length we got after decoding xpriv/xpub string.
-        pub(crate) length: usize,
-    }
-
-    impl From<Infallible> for InvalidBase58PayloadLengthError {
-        fn from(never: Infallible) -> Self { match never {} }
-    }
-
-    #[cfg(feature = "std")]
-    impl std::error::Error for InvalidBase58PayloadLengthError {
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            let Self { length: _ } = self;
-            None
-        }
-    }
-
-    impl InvalidBase58PayloadLengthError {
-        /// Returns the invalid payload length.
-        pub fn invalid_base58_payload_length(&self) -> usize { self.length }
-    }
-
-    impl fmt::Display for InvalidBase58PayloadLengthError {
-        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            write!(
-                f,
-                "decoded base58 xpriv/xpub data was an invalid length: {} (expected 78)",
-                self.length
-            )
-        }
-    }
-
     /// Master seed had an invalid length.
-    #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct InvalidSeedLengthError {
         pub(crate) length: usize,
     }
@@ -1649,6 +1909,7 @@ pub mod error {
     }
 }
 
+#[cfg(feature = "alloc")]
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for RelativeDerivationPath {
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
@@ -1657,10 +1918,19 @@ impl<'a> Arbitrary<'a> for RelativeDerivationPath {
     }
 }
 
+#[cfg(feature = "alloc")]
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for AbsoluteDerivationPath {
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         Ok(Self(RelativeDerivationPath::arbitrary(u)?))
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[cfg(feature = "arbitrary")]
+impl<'a> Arbitrary<'a> for KeyOrigin {
+    fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
+        Ok(Self { fingerprint: u.arbitrary()?, path: u.arbitrary()? })
     }
 }
 
@@ -1686,13 +1956,47 @@ impl<'a> Arbitrary<'a> for ChildNumber {
 }
 
 #[cfg(feature = "arbitrary")]
-impl<'a> Arbitrary<'a> for Xpub {
+impl<'a> Arbitrary<'a> for XpubParts {
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         Ok(Self {
             network: u.arbitrary()?,
             depth: u.arbitrary()?,
             parent_fingerprint: u.arbitrary()?,
             child_number: u.arbitrary()?,
+            public_key: u.arbitrary()?,
+            chain_code: u.arbitrary()?,
+        })
+    }
+}
+
+#[cfg(feature = "arbitrary")]
+impl<'a> Arbitrary<'a> for XprivParts {
+    fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
+        Ok(Self {
+            network: u.arbitrary()?,
+            depth: u.arbitrary()?,
+            parent_fingerprint: u.arbitrary()?,
+            child_number: u.arbitrary()?,
+            private_key: u.arbitrary()?,
+            chain_code: u.arbitrary()?,
+        })
+    }
+}
+
+#[cfg(feature = "arbitrary")]
+impl<'a> Arbitrary<'a> for Xpub {
+    fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
+        let depth = u.arbitrary()?;
+        let (parent_fingerprint, child_number) = match depth {
+            0 => (Fingerprint::default(), ChildNumber::ZERO_NORMAL),
+            _ => (u.arbitrary()?, u.arbitrary()?),
+        };
+
+        Ok(Self {
+            network: u.arbitrary()?,
+            depth,
+            parent_fingerprint,
+            child_number,
             public_key: u.arbitrary()?,
             chain_code: u.arbitrary()?,
         })
@@ -1719,6 +2023,7 @@ impl<'a> Arbitrary<'a> for Xpriv {
     }
 }
 
+#[cfg(feature = "alloc")]
 #[cfg(test)]
 mod tests {
     use alloc::format;
@@ -1727,6 +2032,167 @@ mod tests {
     use hex::hex;
 
     use super::*;
+
+    #[test]
+    fn xkey_parts_reject_invalid_master_metadata() {
+        let xpriv = Xpriv::new_master(NetworkKind::Main, [1; 32]).to_parts();
+        let xpub = Xpriv::from_parts(xpriv).unwrap().to_xpub().to_parts();
+        for (parent_fingerprint, child_number, expected) in [
+            (
+                Fingerprint::from([1; 4]),
+                ChildNumber::ZERO_NORMAL,
+                InvalidXkeyPartsError::NonZeroParentFingerprintForMasterKey(Fingerprint::from(
+                    [1; 4],
+                )),
+            ),
+            (
+                Fingerprint::default(),
+                ChildNumber::ONE_NORMAL,
+                InvalidXkeyPartsError::NonZeroChildNumberForMasterKey(ChildNumber::ONE_NORMAL),
+            ),
+            (
+                Fingerprint::default(),
+                ChildNumber::ZERO_HARDENED,
+                InvalidXkeyPartsError::NonZeroChildNumberForMasterKey(ChildNumber::ZERO_HARDENED),
+            ),
+            (
+                Fingerprint::from([1; 4]),
+                ChildNumber::ZERO_HARDENED,
+                InvalidXkeyPartsError::NonZeroParentFingerprintForMasterKey(Fingerprint::from(
+                    [1; 4],
+                )),
+            ),
+        ] {
+            assert_eq!(
+                Xpriv::from_parts(XprivParts { parent_fingerprint, child_number, ..xpriv })
+                    .unwrap_err(),
+                expected
+            );
+            assert_eq!(
+                Xpub::from_parts(XpubParts { parent_fingerprint, child_number, ..xpub })
+                    .unwrap_err(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn xkey_parts_accept_unrestricted_nonmaster_metadata() {
+        let xpriv = Xpriv::new_master(NetworkKind::Test, [1; 32]).to_parts();
+        let xpub = Xpriv::from_parts(xpriv).unwrap().to_xpub().to_parts();
+        for (depth, parent_fingerprint, child_number) in [
+            (0, Fingerprint::default(), ChildNumber::ZERO_NORMAL), // Valid master control.
+            (1, Fingerprint::default(), ChildNumber::ZERO_NORMAL),
+            (u8::MAX, Fingerprint::from([0xff; 4]), ChildNumber::from_raw(u32::MAX)),
+        ] {
+            let private_parts = XprivParts {
+                depth,
+                parent_fingerprint,
+                child_number,
+                chain_code: ChainCode::from([0; 32]),
+                ..xpriv
+            };
+            let public_parts = XpubParts {
+                depth,
+                parent_fingerprint,
+                child_number,
+                chain_code: ChainCode::from([0; 32]),
+                ..xpub
+            };
+            let private_key = Xpriv::from_parts(private_parts).unwrap();
+            let public_key = Xpub::from_parts(public_parts).unwrap();
+            assert_eq!(private_key.to_parts(), private_parts);
+            assert_eq!(public_key.to_parts(), public_parts);
+            assert_eq!(Xpriv::decode(&private_key.encode()), Ok(private_key));
+            assert_eq!(Xpub::decode(&public_key.encode()), Ok(public_key));
+        }
+    }
+
+    #[test]
+    fn decode_checks_master_metadata_before_version_and_key() {
+        let mut data = [0; 78];
+        data[9..13].copy_from_slice(&u32::from(ChildNumber::ZERO_HARDENED).to_be_bytes());
+        // Invalid private-key prefix and public-key encoding, regardless of version.
+        data[45] = 1;
+        for (parent_fingerprint, expected) in [
+            ([1; 4], XkeyDecodeError::NonZeroParentFingerprintForMasterKey),
+            ([0; 4], XkeyDecodeError::NonZeroChildNumberForMasterKey),
+        ] {
+            data[5..9].copy_from_slice(&parent_fingerprint);
+            for version in [[0; 4], VERSION_BYTES_MAINNET_PRIVATE, VERSION_BYTES_MAINNET_PUBLIC] {
+                data[..4].copy_from_slice(&version);
+                assert_eq!(Xpriv::decode(&data), Err(XprivDecodeError::Xkey(expected.clone())));
+                assert_eq!(Xpub::decode(&data), Err(XpubDecodeError::Xkey(expected.clone())));
+            }
+        }
+        data[..4].fill(0);
+        data[9..13].fill(0);
+        assert_eq!(Xpriv::decode(&data), Err(XprivDecodeError::UnknownVersion([0; 4])));
+        assert_eq!(Xpub::decode(&data), Err(XpubDecodeError::UnknownVersion([0; 4])));
+    }
+
+    #[test]
+    fn xpriv_debug_redacts_private_key() {
+        let parts = XprivParts {
+            network: NetworkKind::Main,
+            depth: 0,
+            parent_fingerprint: Fingerprint::default(),
+            child_number: ChildNumber::ZERO_NORMAL,
+            private_key: secp256k1::SecretKey::from_secret_bytes([1; 32]).unwrap(),
+            chain_code: ChainCode::from([3; 32]),
+        };
+        let other_parts = XprivParts {
+            private_key: secp256k1::SecretKey::from_secret_bytes([2; 32]).unwrap(),
+            ..parts
+        };
+        let xpriv = Xpriv::from_parts(parts).unwrap();
+        let other_key = Xpriv::from_parts(other_parts).unwrap();
+
+        assert_eq!(format!("{:?}", parts), format!("{:?}", other_parts));
+        assert_eq!(format!("{:#?}", parts), format!("{:#?}", other_parts));
+        assert_eq!(format!("{:?}", xpriv), format!("{:?}", other_key));
+        assert_eq!(format!("{:#?}", xpriv), format!("{:#?}", other_key));
+        for other_metadata in [
+            XprivParts { network: NetworkKind::Test, ..parts },
+            XprivParts { depth: 1, ..parts },
+            XprivParts { parent_fingerprint: Fingerprint::from([1; 4]), ..parts },
+            XprivParts { child_number: ChildNumber::ONE_NORMAL, ..parts },
+            XprivParts { chain_code: ChainCode::from([4; 32]), ..parts },
+        ] {
+            assert_ne!(format!("{:?}", parts), format!("{:?}", other_metadata));
+            assert_ne!(format!("{:#?}", parts), format!("{:#?}", other_metadata));
+        }
+
+        let other_depth = Xpriv::from_parts(XprivParts { depth: 1, ..parts }).unwrap();
+        assert_ne!(format!("{:?}", xpriv), format!("{:?}", other_depth));
+        assert_ne!(format!("{:#?}", xpriv), format!("{:#?}", other_depth));
+    }
+
+    #[cfg(feature = "arbitrary")]
+    #[test]
+    fn arbitrary_master_xpub() {
+        let mut data = [1; 128];
+        // Use zero for both depth and network, leaving nonzero input for the other fields.
+        data[..2].fill(0);
+        let xpub = Xpub::arbitrary(&mut Unstructured::new(&data)).unwrap();
+
+        assert_eq!(xpub.depth(), 0);
+        assert_eq!(xpub.parent_fingerprint(), Fingerprint::default());
+        assert_eq!(xpub.child_number(), ChildNumber::ZERO_NORMAL);
+        assert_eq!(Xpub::decode(&xpub.encode()).unwrap(), xpub);
+    }
+
+    #[cfg(feature = "arbitrary")]
+    #[test]
+    fn arbitrary_non_master_xpub() {
+        let data = [1; 128];
+        let xpub = Xpub::arbitrary(&mut Unstructured::new(&data)).unwrap();
+
+        assert_eq!(xpub.depth(), 1);
+        assert_eq!(xpub.parent_fingerprint(), Fingerprint::from_byte_array([1; 4]));
+        assert_eq!(xpub.child_number(), ChildNumber::from_raw(0x0101_0101));
+        assert_eq!(Xpub::decode(&xpub.encode()).unwrap(), xpub);
+    }
 
     #[test]
     fn parse_derivation_path_invalid_format() {
@@ -1743,14 +2209,14 @@ mod tests {
     }
 
     #[test]
-    fn test_derivation_path_display() {
+    fn derivation_path_display() {
         let path = RelativeDerivationPath::from_str("84'/0'/0'/0/0").unwrap();
         assert_eq!(format!("{}", path), "84'/0'/0'/0/0");
         assert_eq!(format!("{:#}", path), "84h/0h/0h/0/0");
     }
 
     #[test]
-    fn test_lowerhex_formatting() {
+    fn lowerhex_formatting() {
         let normal = ChildNumber::from_normal_idx(42).unwrap();
         let hardened = ChildNumber::from_hardened_idx(42).unwrap();
 
@@ -1762,7 +2228,7 @@ mod tests {
     }
 
     #[test]
-    fn test_upperhex_formatting() {
+    fn upperhex_formatting() {
         let normal = ChildNumber::from_normal_idx(42).unwrap();
         let hardened = ChildNumber::from_hardened_idx(42).unwrap();
 
@@ -1774,7 +2240,7 @@ mod tests {
     }
 
     #[test]
-    fn test_octal_formatting() {
+    fn octal_formatting() {
         let normal = ChildNumber::from_normal_idx(42).unwrap();
         let hardened = ChildNumber::from_hardened_idx(42).unwrap();
 
@@ -1786,7 +2252,7 @@ mod tests {
     }
 
     #[test]
-    fn test_binary_formatting() {
+    fn binary_formatting() {
         let normal = ChildNumber::from_normal_idx(42).unwrap();
         let hardened = ChildNumber::from_hardened_idx(42).unwrap();
 
@@ -1960,30 +2426,34 @@ mod tests {
         let mut pk = Xpub::from_xpriv(&sk);
         let path = path.as_relative();
 
-        // Check derivation convenience method for Xpriv
-        assert_eq!(&sk.derive_xpriv(path).unwrap().to_string()[..], expected_sk);
+        // Check derivation convenience methods for Xpriv.
+        assert_eq!(&sk.derive_from_path(path).unwrap().to_string()[..], expected_sk);
 
         // Check derivation convenience method for Xpub, should error
         // appropriately if any ChildNumber is hardened
         if path.contains_hardened_child() {
             assert_eq!(
-                pk.derive_xpub(path),
+                pk.derive_from_path(path),
                 Err(DeriveXpubError::CannotDeriveHardenedChild(CannotDeriveHardenedChildError {}))
             );
         } else {
-            assert_eq!(&pk.derive_xpub(path).unwrap().to_string()[..], expected_pk);
+            assert_eq!(&pk.derive_from_path(path).unwrap().to_string()[..], expected_pk);
         }
 
         // Derive keys, checking hardened and non-hardened derivation one-by-one
         for &num in &path.0 {
-            sk = sk.ckd_priv(num).unwrap();
+            sk = sk.derive_child(num).unwrap();
             if num.is_normal() {
-                let pk2 = pk.ckd_pub(num).unwrap();
+                let tweak = pk.derive_child_tweak(num).unwrap();
+                assert_eq!(&tweak.chain_code, Xpub::from_xpriv(&sk).chain_code());
+
+                let pk2 = pk.derive_child(num).unwrap();
                 pk = Xpub::from_xpriv(&sk);
                 assert_eq!(pk, pk2);
             } else {
+                assert_eq!(pk.derive_child_tweak(num), Err(CannotDeriveHardenedChildError {}));
                 assert_eq!(
-                    pk.ckd_pub(num),
+                    pk.derive_child(num),
                     Err(DeriveXpubError::CannotDeriveHardenedChild(
                         CannotDeriveHardenedChildError {}
                     ))
@@ -1993,6 +2463,8 @@ mod tests {
         }
 
         // Check result against expected base58
+        let sk = Xpriv::from_parts(sk.to_parts()).unwrap();
+        let pk = Xpub::from_parts(pk.to_parts()).unwrap();
         assert_eq!(&sk.to_string()[..], expected_sk);
         assert_eq!(&pk.to_string()[..], expected_pk);
         // Check decoded base58 against result
@@ -2131,7 +2603,28 @@ mod tests {
     }
 
     #[test]
-    fn test_reject_xpriv_with_non_zero_byte_at_index_45() {
+    fn vector_4() {
+        // Tests the retention of leading zeros, see btcsuite/btcutil#172.
+        let seed = hex!("3ddd5602285899a946114506157c7997e5444528f3003f6134712147db19b678");
+
+        // m
+        test_path(NetworkKind::Main, &seed, &"m".parse().unwrap(),
+                  "xprv9s21ZrQH143K48vGoLGRPxgo2JNkJ3J3fqkirQC2zVdk5Dgd5w14S7fRDyHH4dWNHUgkvsvNDCkvAwcSHNAQwhwgNMgZhLtQC63zxwhQmRv",
+                  "xpub661MyMwAqRbcGczjuMoRm6dXaLDEhW1u34gKenbeYqAix21mdUKJyuyu5F1rzYGVxyL6tmgBUAEPrEz92mBXjByMRiJdba9wpnN37RLLAXa");
+
+        // m/0h
+        test_path(NetworkKind::Main, &seed, &"m/0h".parse().unwrap(),
+                  "xprv9vB7xEWwNp9kh1wQRfCCQMnZUEG21LpbR9NPCNN1dwhiZkjjeGRnaALmPXCX7SgjFTiCTT6bXes17boXtjq3xLpcDjzEuGLQBM5ohqkao9G",
+                  "xpub69AUMk3qDBi3uW1sXgjCmVjJ2G6WQoYSnNHyzkmdCHEhSZ4tBok37xfFEqHd2AddP56Tqp4o56AePAgCjYdvpW2PU2jbUPFKsav5ut6Ch1m");
+
+        // m/0h/1h
+        test_path(NetworkKind::Main, &seed, &"m/0h/1h".parse().unwrap(),
+                  "xprv9xJocDuwtYCMNAo3Zw76WENQeAS6WGXQ55RCy7tDJ8oALr4FWkuVoHJeHVAcAqiZLE7Je3vZJHxspZdFHfnBEjHqU5hG1Jaj32dVoS6XLT1",
+                  "xpub6BJA1jSqiukeaesWfxe6sNK9CCGaujFFSJLomWHprUL9DePQ4JDkM5d88n49sMGJxrhpjazuXYWdMf17C9T5XnxkopaeS7jGk1GyyVziaMt");
+    }
+
+    #[test]
+    fn reject_xpriv_with_non_zero_byte_at_index_45() {
         let mut xpriv = base58::decode_check("xprv9wSp6B7kry3Vj9m1zSnLvN3xH8RdsPP1Mh7fAaR7aRLcQMKTR2vidYEeEg2mUCTAwCd6vnxVrcjfy2kRgVsFawNzmjuHc2YmYRmagcEPdU9").unwrap();
 
         // Modify byte at index 45 to be non-zero (e.g., 1)
@@ -2147,7 +2640,51 @@ mod tests {
     }
 
     #[test]
-    fn test_reject_xpriv_with_zero_depth_and_non_zero_index() {
+    fn decode_matches_from_byte_array() {
+        let xpriv = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi".parse::<Xpriv>().unwrap();
+        let xpub = Xpub::from_xpriv(&xpriv);
+
+        assert_eq!(Xpriv::decode(&xpriv.encode()), Ok(xpriv));
+        assert_eq!(Xpriv::from_byte_array(&xpriv.encode()), Ok(xpriv));
+        assert_eq!(Xpub::decode(&xpub.encode()), Ok(xpub));
+        assert_eq!(Xpub::from_byte_array(&xpub.encode()), Ok(xpub));
+    }
+
+    #[test]
+    fn reject_decode_with_wrong_length() {
+        for len in [0usize, 77, 79] {
+            let data = vec![0u8; len];
+
+            assert_eq!(
+                Xpriv::decode(&data),
+                Err(XprivDecodeError::Xkey(XkeyDecodeError::WrongExtendedKeyLength(len)))
+            );
+            assert_eq!(
+                Xpub::decode(&data),
+                Err(XpubDecodeError::Xkey(XkeyDecodeError::WrongExtendedKeyLength(len)))
+            );
+        }
+    }
+
+    #[test]
+    fn reject_base58_payload_with_wrong_length() {
+        for len in [0usize, 77, 79] {
+            let encoded = base58::Base58CkString::encode(&vec![0u8; len]).unwrap();
+
+            match encoded.as_str().parse::<Xpriv>() {
+                Err(ParseXprivError::Base58(e)) => assert_eq!(e.invalid_length(), Some((len, 78))),
+                result => panic!("Expected Base58 invalid length error, got {:?}", result),
+            }
+
+            match encoded.as_str().parse::<Xpub>() {
+                Err(ParseXpubError::Base58(e)) => assert_eq!(e.invalid_length(), Some((len, 78))),
+                result => panic!("Expected Base58 invalid length error, got {:?}", result),
+            }
+        }
+    }
+
+    #[test]
+    fn reject_xpriv_with_zero_depth_and_non_zero_index() {
         let result = "xprv9s21ZrQH4r4TsiLvyLXqM9P7k1K3EYhA1kkD6xuquB5i39AU8KF42acDyL3qsDbU9NmZn6MsGSUYZEsuoePmjzsB3eFKSUEh3Gu1N3cqVUN".parse::<Xpriv>();
         assert!(result.is_err());
 
@@ -2160,7 +2697,7 @@ mod tests {
     }
 
     #[test]
-    fn test_reject_xpriv_with_zero_depth_and_non_zero_parent_fingerprint() {
+    fn reject_xpriv_with_zero_depth_and_non_zero_parent_fingerprint() {
         let result = "xprv9s2SPatNQ9Vc6GTbVMFPFo7jsaZySyzk7L8n2uqKXJen3KUmvQNTuLh3fhZMBoG3G4ZW1N2kZuHEPY53qmbZzCHshoQnNf4GvELZfqTUrcv".parse::<Xpriv>();
         assert!(result.is_err());
 
@@ -2206,6 +2743,28 @@ mod tests {
 
     #[test]
     #[cfg(feature = "serde")]
+    fn key_origin_serde_tuple_compatibility() {
+        for path in ["", "84'/0/1'"] {
+            let tuple = (
+                Fingerprint::from([1u8, 2, 3, 42]),
+                path.parse::<RelativeDerivationPath>().unwrap(),
+            );
+            let origin = KeyOrigin { fingerprint: tuple.0, path: tuple.1.clone() };
+
+            let tuple_json = serde_json::to_string(&tuple).unwrap();
+            let origin_json = serde_json::to_string(&origin).unwrap();
+            assert_eq!(tuple_json, origin_json);
+            assert_eq!(serde_json::from_str::<KeyOrigin>(&tuple_json).unwrap(), origin);
+
+            let tuple_bytes = bincode::serialize(&tuple).unwrap();
+            let origin_bytes = bincode::serialize(&origin).unwrap();
+            assert_eq!(tuple_bytes, origin_bytes);
+            assert_eq!(bincode::deserialize::<KeyOrigin>(&tuple_bytes).unwrap(), origin);
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "serde")]
     pub fn encode_fingerprint_chaincode() {
         use serde_json;
         let fp = Fingerprint::from([1u8, 2, 3, 42]);
@@ -2242,26 +2801,6 @@ mod tests {
     #[test]
     #[should_panic(expected = "Secp256k1(InvalidSecretKey)")]
     fn schnorr_broken_privkey_zeros() {
-        /* this is how we generate key:
-        let mut sk = secp256k1::key::ONE_KEY;
-
-        let zeros = [0u8; 32];
-        unsafe {
-            sk.as_mut_ptr().copy_from(zeros.as_ptr(), 32);
-        }
-
-        let xpriv = Xpriv {
-            network: NetworkKind::Main,
-            depth: 0,
-            parent_fingerprint: Default::default(),
-            child_number: ChildNumber::ZERO_NORMAL,
-            private_key: sk,
-            chain_code: ChainCode::from([0u8; 32])
-        };
-
-        println!("{}", xpriv);
-         */
-
         // Xpriv having secret key set to all zeros
         let xpriv_str = "xprv9s21ZrQH143K24Mfq5zL5MhWK9hUhhGbd45hLXo2Pq2oqzMMo63oStZzF93Y5wvzdUayhgkkFoicQZcP3y52uPPxFnfoLZB21Teqt1VvEHx";
         xpriv_str.parse::<Xpriv>().unwrap();

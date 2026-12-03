@@ -92,7 +92,8 @@ fn encode_vec_empty_data() {
 }
 
 #[test]
-#[cfg(all(feature = "alloc", feature = "hex"))]
+#[cfg(feature = "alloc")]
+#[cfg(feature = "hex")]
 fn encode_hex() {
     let data = TestData(0xDEAD_BEEF);
     let hex = bitcoin_consensus_encoding::encode_to_hex(&data, hex::Case::Lower);
@@ -102,7 +103,8 @@ fn encode_hex() {
 }
 
 #[test]
-#[cfg(all(feature = "alloc", feature = "hex"))]
+#[cfg(feature = "alloc")]
+#[cfg(feature = "hex")]
 fn encode_hex_empty_data() {
     let data = EmptyData;
     let hex = bitcoin_consensus_encoding::encode_to_hex(&data, hex::Case::Lower);
@@ -191,14 +193,37 @@ fn encode_slice_encoder_mixed_empty_and_data() {
 }
 
 #[test]
-fn encode_encoder2_with_first_empty_encoder() {
-    // Test Encoder2 when first encoder produces no data.
-    let enc1 = ArrayEncoder::<0>::without_length_prefix([]);
-    let enc2 = ArrayEncoder::<3>::without_length_prefix([1, 2, 3]);
+fn composite_encoders_skip_empty_components() {
+    let mut encoder2 = Encoder2::new(
+        ArrayEncoder::<0>::without_length_prefix([]),
+        ArrayEncoder::without_length_prefix([1]),
+    );
+    check_encoder(&mut encoder2, &[1]);
 
-    let mut encoder = Encoder2::new(enc1, enc2);
+    let mut encoder3 = Encoder3::new(
+        ArrayEncoder::<0>::without_length_prefix([]),
+        ArrayEncoder::without_length_prefix([2]),
+        ArrayEncoder::<0>::without_length_prefix([]),
+    );
+    check_encoder(&mut encoder3, &[2]);
 
-    check_encoder(&mut encoder, &[1, 2, 3]);
+    let mut encoder4 = Encoder4::new(
+        ArrayEncoder::<0>::without_length_prefix([]),
+        ArrayEncoder::without_length_prefix([3]),
+        ArrayEncoder::<0>::without_length_prefix([]),
+        ArrayEncoder::without_length_prefix([4]),
+    );
+    check_encoder(&mut encoder4, &[3, 4]);
+
+    let mut encoder6 = Encoder6::new(
+        ArrayEncoder::<0>::without_length_prefix([]),
+        ArrayEncoder::without_length_prefix([5]),
+        ArrayEncoder::<0>::without_length_prefix([]),
+        ArrayEncoder::without_length_prefix([6]),
+        ArrayEncoder::<0>::without_length_prefix([]),
+        ArrayEncoder::without_length_prefix([7]),
+    );
+    check_encoder(&mut encoder6, &[5, 6, 7]);
 }
 
 #[test]
@@ -312,6 +337,7 @@ fn encode_slice_with_elements() {
     let slice = &[TestArray([0x34, 0x12, 0x00, 0x00]), TestArray([0x78, 0x56, 0x00, 0x00])];
     let mut encoder = SliceEncoder::without_length_prefix(slice);
 
+    assert_eq!(encoder.len(), 8);
     check_encoder(&mut encoder, &[0x34, 0x12, 0x00, 0x00, 0x78, 0x56, 0x00, 0x00]);
 }
 
@@ -339,6 +365,7 @@ fn encode_slice_with_prefix() {
     let slice = &[TestArray([0x34, 0x12, 0x00, 0x00]), TestArray([0x78, 0x56, 0x00, 0x00])];
     let mut encoder = PrefixedSliceEncoder::new(slice);
 
+    assert_eq!(encoder.len(), 9);
     check_encoder(&mut encoder, &[0x02, 0x34, 0x12, 0x00, 0x00, 0x78, 0x56, 0x00, 0x00]);
 }
 
@@ -357,6 +384,7 @@ fn encode_slice_with_prefix_and_zero_sized_arrays() {
     let slice = &[TestArray([]), TestArray([])];
     let mut encoder = PrefixedSliceEncoder::new(slice);
 
+    assert_eq!(encoder.len(), 1);
     check_encoder(&mut encoder, &[0x02]);
 }
 
@@ -558,11 +586,24 @@ fn check_encoder_detects_error_byte_offset() {
 }
 
 #[test]
-#[cfg(all(feature = "alloc", feature = "hex"))]
+#[cfg(feature = "alloc")]
+#[cfg(feature = "hex")]
 fn drain_hex_multi_chunk() {
     let enc1 = ArrayEncoder::without_length_prefix([0xDE_u8, 0xAD]);
     let enc2 = ArrayEncoder::without_length_prefix([0xBE_u8, 0xEF]);
     let encoder = Encoder2::new(enc1, enc2);
     let hex = bitcoin_consensus_encoding::drain_to_hex(encoder, hex::Case::Lower);
     assert_eq!(hex, "deadbeef");
+}
+
+#[test]
+fn check_encoder_composite_exact_size_len_contract() {
+    // After advancing past the first sub-encoder, len() should reflect
+    // only the remaining bytes from the second sub-encoder.
+    let mut e = Encoder2::new(
+        ArrayEncoder::without_length_prefix([0xAA]),
+        ArrayEncoder::without_length_prefix([0xBB, 0xCC]),
+    );
+    let _ = e.advance();
+    assert_eq!(e.len(), 2, "len() should be 2 after first encoder exhausted");
 }

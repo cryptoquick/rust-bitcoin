@@ -75,6 +75,13 @@ This library should compile with any combination of features on **Rust 1.74.0**.
 
 Use `Cargo-minimal.lock` to build the MSRV by copying to `Cargo.lock` and building.
 
+## Nix 2.36
+
+A Nix flake in this repository requires Nix 2.36 or newer. Enter the pinned
+Rust 1.100.1 development shell with `nix develop` or `just develop`. The default
+`just` recipes (`build`, `check`, `test`, `fmt`, `update`) wrap those Nix
+commands.
+
 ## No-std support
 
 The `std` cargo feature is enabled by default. To build this project without the Rust standard
@@ -123,7 +130,7 @@ Release notes are done per crate, see:
 - [`bitcoin-network-kind`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/network/CHANGELOG.md)
 - [`bitcoin-p2p-messages`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/p2p/CHANGELOG.md)
 - [`bitcoin-primitives`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/primitives/CHANGELOG.md)
-- [`bitcoin-taproot-primitives`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/taproot-primitives/CHANGELOG.md)
+- [`bitcoin-taproot-primitives`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/taproot_primitives/CHANGELOG.md)
 - [`bitcoin-units`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/units/CHANGELOG.md)
 - [`bitcoin_hashes`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/hashes/CHANGELOG.md)
 - [`chacha20-poly1305`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/chacha20_poly1305/CHANGELOG.md)

@@ -259,7 +259,7 @@ fn script_asm() {
 }
 
 #[test]
-fn test_index() {
+fn index() {
     let script = Script::from_bytes(&[1, 2, 3, 4, 5]);
 
     assert_eq!(script[1..3].as_bytes(), &[2, 3]);
@@ -271,7 +271,7 @@ fn test_index() {
 }
 
 #[test]
-fn test_index_bound_tuple() {
+fn index_bound_tuple() {
     let script = Script::from_bytes(&[1, 2, 3, 4, 5]);
 
     assert_eq!(script[(Bound::Included(1), Bound::Excluded(4))].as_bytes(), &[2, 3, 4]);
@@ -374,6 +374,33 @@ fn script_hash_from_script() {
 
     let script = RedeemScript::from_bytes(&[0x51; 521]);
     assert!(ScriptHash::from_script(script).is_err());
+}
+
+#[test]
+fn script_hash_from_script_rejects_segwit_v1_plus() {
+    // OP_1 OP_PUSHBYTES_32 <32 bytes>
+    let mut bytes = vec![0x51, 0x20];
+    bytes.extend_from_slice(&[0x42; 32]);
+
+    let p2tr = ScriptPubKeyBuf::from(bytes.clone());
+    assert_eq!(p2tr.witness_version(), Some(WitnessVersion::V1));
+    assert!(ScriptHash::from_script(&p2tr).is_err());
+    assert!(ScriptHash::try_from(&p2tr).is_err());
+    assert!(p2tr.script_hash().is_err());
+
+    let redeem_script = RedeemScriptBuf::from(bytes);
+    assert!(ScriptHash::from_script(&redeem_script).is_err());
+
+    // OP_16 OP_PUSHBYTES_2 <2 bytes>
+    let v16 = ScriptPubKey::from_bytes(&[0x60, 0x02, 0x00, 0x00]);
+    assert_eq!(v16.witness_version(), Some(WitnessVersion::V16));
+    assert!(ScriptHash::from_script(v16).is_err());
+
+    // OP_0 OP_PUSHBYTES_20 <20 bytes> (P2SH-wrapped P2WPKH is valid)
+    let mut bytes = vec![0x00, 0x14];
+    bytes.extend_from_slice(&[0x42; 20]);
+    let p2wpkh = ScriptPubKeyBuf::from(bytes);
+    assert!(ScriptHash::from_script(&p2wpkh).is_ok());
 }
 
 #[test]
@@ -514,6 +541,11 @@ fn redeem_script_size_error() {
     let result = ScriptHash::try_from(script);
 
     let err = result.unwrap_err();
+    assert!(!err.to_string().is_empty());
+    #[cfg(feature = "std")]
+    assert!(err.source().is_some());
+
+    let RedeemScriptError::Size(err) = err else { panic!("expected a size error") };
     assert_eq!(err.invalid_size(), 521);
 
     assert!(!err.to_string().is_empty());
@@ -736,6 +768,14 @@ fn decoder_full_read_limit() {
     let mut push = [0xAA_u8].as_slice();
     decoder.push_bytes(&mut push).unwrap();
     assert_eq!(decoder.read_limit(), 31);
+}
+
+#[test]
+fn tapscript_to_leaf_script() {
+    const BYTES: &[u8] = &[1, 2, 3];
+    let tapscript = TapScriptBuf::from(BYTES.to_vec());
+    let leaf_script = TaprootLeafBuf::from(tapscript);
+    assert_eq!(leaf_script.as_bytes(), BYTES);
 }
 
 #[test]

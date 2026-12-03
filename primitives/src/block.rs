@@ -2,11 +2,70 @@
 
 //! Bitcoin blocks.
 //!
-//! A block is a bundle of transactions with a proof-of-work attached,
-//! which commits to an earlier block to form the blockchain. This
-//! module describes structures and functions needed to describe
+//! A block is a bundle of transactions with a proof-of-work attached, which commits to an earlier
+//! block to form the blockchain. This module describes structures and functions needed to describe
 //! these blocks and the blockchain.
+//!
+//! # Examples
+//!
+//! ```rust
+//! # #[cfg(feature = "alloc")]
+//! # fn example() -> Result<(), bitcoin_primitives::block::InvalidBlockError> {
+//! use bitcoin_primitives::block::{self, Block, Header, InvalidBlockError, Version};
+//! use bitcoin_primitives::{
+//!     absolute, transaction, Amount, BlockHash, BlockTime, CompactTarget, OutPoint,
+//!     ScriptPubKeyBuf, ScriptSigBuf, Sequence, Transaction, TxIn, TxOut, Witness,
+//! };
+//!
+//! let coinbase = Transaction {
+//!     version: transaction::Version::ONE,
+//!     lock_time: absolute::LockTime::ZERO,
+//!     inputs: vec![TxIn {
+//!         previous_output: OutPoint::COINBASE_PREVOUT,
+//!         script_sig: ScriptSigBuf::from_bytes(vec![0x51, 0x52]),
+//!         sequence: Sequence::MAX,
+//!         witness: Witness::new(),
+//!     }],
+//!     outputs: vec![TxOut {
+//!         amount: Amount::from_sat_u32(50_000),
+//!         script_pubkey: ScriptPubKeyBuf::new(),
+//!     }],
+//! };
+//! assert!(coinbase.is_coinbase());
+//!
+//! let transactions = vec![coinbase];
+//! let merkle_root = block::compute_merkle_root(&transactions).expect("tx list is valid");
+//!
+//! let header = Header {
+//!     version: Version::TWO,
+//!     prev_blockhash: BlockHash::GENESIS_PREVIOUS_BLOCK_HASH,
+//!     merkle_root,
+//!     time: BlockTime::from_u32(1_231_006_505),
+//!     bits: CompactTarget::from_consensus(0x1d00_ffff),
+//!     nonce: 2_083_236_893,
+//! };
+//! assert_eq!(Header::SIZE, 80);
+//!
+//! // Decoding gives a `Block<Unchecked>`. `validate` must be called to get a `Block<Checked>`.
+//! let block = Block::new_unchecked(header, transactions);
+//! assert!(block.check_merkle_root());
+//!
+//! let block_hash = block.block_hash();
+//! let block = block.validate()?;
+//!
+//! // The content accessors exist only on the checked type.
+//! assert_eq!(block.transactions().len(), 1);
+//! assert_eq!(block.block_hash(), block_hash);
+//! assert_eq!(block.header().merkle_root, merkle_root);
+//! # Ok(())
+//! # }
+//! # #[cfg(feature = "alloc")]
+//! # example().unwrap();
+//! ```
 
+#[cfg(feature = "alloc")]
+use core::borrow::Borrow;
+use core::cmp::Ordering;
 use core::fmt;
 #[cfg(feature = "alloc")]
 use core::marker::PhantomData;
@@ -19,6 +78,8 @@ use encoding::{Decoder2, Encoder2, PrefixedSliceEncoder, VecDecoder};
 use hashes::sha256d;
 #[cfg(feature = "alloc")]
 use hashes::HashEngine as _;
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[cfg(feature = "hex")]
 use crate::hex_codec::HexPrimitive;
@@ -43,8 +104,8 @@ pub use units::block::{BlockHeight, BlockHeightDecoder, BlockHeightEncoder, Bloc
 pub use self::error::{BlockDecoderError, InvalidBlockError};
 #[doc(no_inline)]
 pub use self::error::{
-    BlockHashDecoderError, BlockHeightDecoderError, HeaderDecoderError,
-    TooBigForRelativeHeightError, VersionDecoderError,
+    BlockCountOverflowError, BlockHashDecoderError, BlockHeightDecoderError, HeaderDecoderError,
+    VersionDecoderError,
 };
 #[doc(inline)]
 pub use crate::hash_types::{BlockHash, BlockHashDecoder, BlockHashEncoder, WitnessCommitment};
@@ -53,17 +114,14 @@ pub use crate::hash_types::{BlockHash, BlockHashDecoder, BlockHashEncoder, Witne
 #[cfg(feature = "alloc")]
 const WITNESS_COMMITMENT_MAGIC: [u8; 6] = [0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed];
 
-/// Marker for whether or not a block has been validated.
+/// Marker for whether or not a block has passed the checks in [`validate`].
 ///
-/// We define valid as:
+/// See [`validate`] for what is checked.
 ///
-/// * The Merkle root of the header matches Merkle root of the transaction list.
-/// * The witness commitment in coinbase matches the transaction list.
-///
-/// See `bitcoin::block::BlockUncheckedExt::validate()`.
+/// [`validate`]: Block<Unchecked>::validate
 #[cfg(feature = "alloc")]
 pub trait Validation: sealed::Validation + Sync + Send + Sized + Unpin {
-    /// Indicates whether this `Validation` is `Checked` or not.
+    /// Indicates whether this [`Validation`] is [`Checked`] or not.
     const IS_CHECKED: bool;
 }
 
@@ -79,14 +137,14 @@ pub trait Validation: sealed::Validation + Sync + Send + Sized + Unpin {
 ///
 /// * [CBlock definition](https://github.com/bitcoin/bitcoin/blob/345457b542b6a980ccfbc868af0970a6f91d1b82/src/primitives/block.h#L62)
 #[cfg(feature = "alloc")]
-#[derive(PartialEq, Eq, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct Block<V = Unchecked>
 where
     V: Validation,
 {
-    /// The block header
+    /// The block header.
     header: Header,
-    /// List of transactions contained in the block
+    /// List of transactions contained in the block.
     transactions: Vec<Transaction>,
     /// Cached witness root if it's been computed.
     witness_root: Option<WitnessMerkleNode>,
@@ -96,15 +154,58 @@ where
 
 #[cfg(feature = "alloc")]
 impl Block<Unchecked> {
-    /// Constructs a new `Block` without doing any validation.
+    /// Constructs a new [`Block`] without doing any validation.
     #[inline]
     pub fn new_unchecked(header: Header, transactions: Vec<Transaction>) -> Self {
         Self { header, transactions, witness_root: None, _marker: PhantomData::<Unchecked> }
     }
 
-    /// Ignores block validation logic and just assumes you know what you are doing.
+    /// Skips the block checks performed by [`validate`].
     ///
     /// You should only use this function if you trust the block i.e., it comes from a trusted node.
+    /// Otherwise use [`validate`].
+    ///
+    /// `witness_root` is returned by [`cached_witness_root`], pass `None` if it has not been
+    /// computed.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// # use bitcoin_primitives::block::{Block, Header, Version};
+    /// # use bitcoin_primitives::merkle_tree::TxMerkleNode;
+    /// # use bitcoin_primitives::{
+    /// #     absolute, transaction, Amount, BlockHash, BlockTime, CompactTarget, OutPoint,
+    /// #     ScriptPubKeyBuf, ScriptSigBuf, Sequence, Transaction, TxIn, TxOut, Witness,
+    /// # };
+    /// # let coinbase = Transaction {
+    /// #     version: transaction::Version::ONE,
+    /// #     lock_time: absolute::LockTime::ZERO,
+    /// #     inputs: vec![TxIn {
+    /// #         previous_output: OutPoint::COINBASE_PREVOUT,
+    /// #         script_sig: ScriptSigBuf::from_bytes(vec![0x51, 0x52]),
+    /// #         sequence: Sequence::MAX,
+    /// #         witness: Witness::new(),
+    /// #     }],
+    /// #     outputs: vec![TxOut { amount: Amount::ZERO, script_pubkey: ScriptPubKeyBuf::new() }],
+    /// # };
+    /// # let header = Header {
+    /// #     version: Version::TWO,
+    /// #     prev_blockhash: BlockHash::GENESIS_PREVIOUS_BLOCK_HASH,
+    /// #     merkle_root: TxMerkleNode::from_byte_array([0xff; 32]),
+    /// #     time: BlockTime::from_u32(1_231_006_505),
+    /// #     bits: CompactTarget::from_consensus(0x1d00_ffff),
+    /// #     nonce: 0,
+    /// # };
+    /// // This header's Merkle root does not match the transaction list.
+    /// let block = Block::new_unchecked(header, vec![coinbase]);
+    /// assert!(!block.check_merkle_root());
+    ///
+    /// // `validate` would have rejected this block.
+    /// assert_eq!(block.assume_checked(None).cached_witness_root(), None);
+    /// ```
+    ///
+    /// [`validate`]: Self::validate
+    /// [`cached_witness_root`]: Block<Checked>::cached_witness_root
     #[must_use]
     #[inline]
     pub fn assume_checked(self, witness_root: Option<WitnessMerkleNode>) -> Block<Checked> {
@@ -124,20 +225,75 @@ impl Block<Unchecked> {
     #[inline]
     pub fn as_parts(&self) -> (&Header, &[Transaction]) { (&self.header, &self.transactions) }
 
-    /// Validates (or checks) a block.
+    /// Checks a block's coinbase, Merkle root, and witness commitment.
     ///
-    /// We define valid as:
+    /// This checks that:
     ///
-    /// * The Merkle root of the header matches Merkle root of the transaction list.
-    /// * The witness commitment in coinbase matches the transaction list.
+    /// * The first transaction is a coinbase transaction.
+    /// * The Merkle root of the header matches the Merkle root of the transaction list.
+    /// * If the coinbase has a witness commitment, it matches the transaction list and its
+    ///   witness has exactly one 32-byte reserved value. A commitment is required if any
+    ///   transaction has witness data.
+    ///
+    /// This does not check proof of work or fully validate the transactions. The witness root
+    /// computed when a commitment is present is cached and can be retrieved with
+    /// [`cached_witness_root`]. If you trust the block you can skip these checks with
+    /// [`assume_checked`].
     ///
     /// # Errors
     ///
     /// Returns an error if:
+    ///
     /// * The block has no transactions.
     /// * The first transaction is not a coinbase transaction.
     /// * The Merkle root of the header does not match the Merkle root of the transaction list.
-    /// * The witness commitment in the coinbase does not match the transaction list.
+    /// * A witness commitment is invalid or missing when witness data is present.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// # use bitcoin_primitives::block::{self, Block, Header, InvalidBlockError, Version};
+    /// # use bitcoin_primitives::merkle_tree::TxMerkleNode;
+    /// # use bitcoin_primitives::{
+    /// #     absolute, transaction, Amount, BlockHash, BlockTime, CompactTarget, OutPoint,
+    /// #     ScriptPubKeyBuf, ScriptSigBuf, Sequence, Transaction, TxIn, TxOut, Witness,
+    /// # };
+    /// # let coinbase = Transaction {
+    /// #     version: transaction::Version::ONE,
+    /// #     lock_time: absolute::LockTime::ZERO,
+    /// #     inputs: vec![TxIn {
+    /// #         previous_output: OutPoint::COINBASE_PREVOUT,
+    /// #         script_sig: ScriptSigBuf::from_bytes(vec![0x51, 0x52]),
+    /// #         sequence: Sequence::MAX,
+    /// #         witness: Witness::new(),
+    /// #     }],
+    /// #     outputs: vec![TxOut { amount: Amount::ZERO, script_pubkey: ScriptPubKeyBuf::new() }],
+    /// # };
+    /// # fn header_with(merkle_root: TxMerkleNode) -> Header {
+    /// #     Header {
+    /// #         version: Version::TWO,
+    /// #         prev_blockhash: BlockHash::GENESIS_PREVIOUS_BLOCK_HASH,
+    /// #         merkle_root,
+    /// #         time: BlockTime::from_u32(1_231_006_505),
+    /// #         bits: CompactTarget::from_consensus(0x1d00_ffff),
+    /// #         nonce: 0,
+    /// #     }
+    /// # }
+    /// let transactions = vec![coinbase];
+    /// let root = block::compute_merkle_root(&transactions).expect("tx list is valid");
+    ///
+    /// let block = Block::new_unchecked(header_with(root), transactions.clone());
+    /// assert_eq!(block.validate()?.transactions().len(), 1);
+    ///
+    /// // A header committing to a different transaction list is rejected.
+    /// let wrong_root = header_with(TxMerkleNode::from_byte_array([0xff; 32]));
+    /// let block = Block::new_unchecked(wrong_root, transactions);
+    /// assert_eq!(block.validate().unwrap_err(), InvalidBlockError::InvalidMerkleRoot);
+    /// # Ok::<_, InvalidBlockError>(())
+    /// ```
+    ///
+    /// [`assume_checked`]: Self::assume_checked
+    /// [`cached_witness_root`]: Block<Checked>::cached_witness_root
     pub fn validate(self) -> Result<Block<Checked>, InvalidBlockError> {
         if self.transactions.is_empty() {
             return Err(InvalidBlockError::NoTransactions);
@@ -161,14 +317,16 @@ impl Block<Unchecked> {
     }
 
     /// Checks if Merkle root of header matches Merkle root of the transaction list.
+    #[inline]
     pub fn check_merkle_root(&self) -> bool {
-        match compute_merkle_root(&self.transactions) {
-            Some(merkle_root) => self.header.merkle_root == merkle_root,
-            None => false,
-        }
+        compute_merkle_root(&self.transactions) == Some(self.header.merkle_root)
     }
 
-    /// Computes the witness commitment for a list of transactions.
+    /// Computes the witness root and witness commitment for the block's transactions.
+    ///
+    /// The `witness_reserved_value` is the single item in the coinbase input witness.
+    ///
+    /// Returns [`None`] if the witness root cannot be computed, see [`compute_witness_root`].
     pub fn compute_witness_commitment(
         &self,
         witness_reserved_value: &[u8],
@@ -185,23 +343,75 @@ impl Block<Unchecked> {
     }
 
     /// Checks if witness commitment in coinbase matches the transaction list.
-    // Returns the Merkle root if it was computed (so it can be cached in `assume_checked`).
+    ///
+    /// # Returns
+    ///
+    /// Whether the witness commitment is valid, and the witness Merkle root if it was computed.
+    /// The commitment is valid if it matches the transaction list, or if it is absent and no
+    /// transaction has witness data. The root can then be passed into [`assume_checked`] to save
+    /// re-calculating it.
+    ///
+    /// [`assume_checked`]: Block<Unchecked>::assume_checked
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// # use bitcoin_primitives::block::{self, Block, Header, Version};
+    /// # use bitcoin_primitives::{
+    /// #     absolute, transaction, Amount, BlockHash, BlockTime, CompactTarget, OutPoint,
+    /// #     ScriptPubKeyBuf, ScriptSigBuf, Sequence, Transaction, TxIn, TxOut, Witness,
+    /// # };
+    /// # let coinbase = Transaction {
+    /// #     version: transaction::Version::ONE,
+    /// #     lock_time: absolute::LockTime::ZERO,
+    /// #     inputs: vec![TxIn {
+    /// #         previous_output: OutPoint::COINBASE_PREVOUT,
+    /// #         script_sig: ScriptSigBuf::from_bytes(vec![0x51, 0x52]),
+    /// #         sequence: Sequence::MAX,
+    /// #         witness: Witness::new(),
+    /// #     }],
+    /// #     outputs: vec![TxOut { amount: Amount::ZERO, script_pubkey: ScriptPubKeyBuf::new() }],
+    /// # };
+    /// # let merkle_root = block::compute_merkle_root(&[coinbase.clone()]).expect("tx list is valid");
+    /// # let header = Header {
+    /// #     version: Version::TWO,
+    /// #     prev_blockhash: BlockHash::GENESIS_PREVIOUS_BLOCK_HASH,
+    /// #     merkle_root,
+    /// #     time: BlockTime::from_u32(1_231_006_505),
+    /// #     bits: CompactTarget::from_consensus(0x1d00_ffff),
+    /// #     nonce: 0,
+    /// # };
+    /// // This block's only transaction has an empty witness.
+    /// let block = Block::new_unchecked(header, vec![coinbase]);
+    ///
+    /// let (is_valid, witness_root) = block.check_witness_commitment();
+    /// assert!(is_valid);
+    /// assert_eq!(witness_root, None);
+    ///
+    /// assert_eq!(block.assume_checked(witness_root).cached_witness_root(), None);
+    /// ```
     pub fn check_witness_commitment(&self) -> (bool, Option<WitnessMerkleNode>) {
         if self.transactions.is_empty() {
             return (false, None);
         }
 
         if self.transactions[0].is_coinbase() {
-            let coinbase = self.transactions[0].clone();
-            if let Some(commitment) = witness_commitment_from_coinbase(&coinbase) {
-                // Witness reserved value is in coinbase input witness.
-                let witness_vec: Vec<_> = coinbase.inputs[0].witness.iter().collect();
-                if witness_vec.len() == 1 && witness_vec[0].len() == 32 {
-                    if let Some((witness_root, witness_commitment)) =
-                        self.compute_witness_commitment(witness_vec[0])
-                    {
-                        if commitment == witness_commitment {
-                            return (true, Some(witness_root));
+            let coinbase = &self.transactions[0];
+            if let Some(commitment) = witness_commitment_from_coinbase(coinbase) {
+                // The commitment-bearing coinbase witness must be exactly one 32-byte item.
+                // Check the count first so an invalid multi-item witness is rejected in O(1)
+                // without collecting the items or being truncated by the witness iterator.
+                let witness = &coinbase.inputs[0].witness;
+                if witness.len() == 1 {
+                    if let Some(reserved) = witness.get(0) {
+                        if reserved.len() == 32 {
+                            if let Some((witness_root, witness_commitment)) =
+                                self.compute_witness_commitment(reserved)
+                            {
+                                if commitment == witness_commitment {
+                                    return (true, Some(witness_root));
+                                }
+                            }
                         }
                     }
                 }
@@ -245,6 +455,16 @@ impl<V: Validation> Block<V> {
 }
 
 #[cfg(feature = "alloc")]
+impl<V: Validation> PartialEq for Block<V> {
+    fn eq(&self, other: &Self) -> bool {
+        self.header == other.header && self.transactions == other.transactions
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl<V: Validation> Eq for Block<V> {}
+
+#[cfg(feature = "alloc")]
 impl From<Block> for BlockHash {
     #[inline]
     fn from(block: Block) -> Self { block.block_hash() }
@@ -256,7 +476,27 @@ impl From<&Block> for BlockHash {
     fn from(block: &Block) -> Self { block.block_hash() }
 }
 
-/// Marker that the block's merkle root has been successfully validated.
+/// Marker that the block passed the checks in [`validate`] or was marked checked with
+/// [`assume_checked`]. This does not imply full consensus validation.
+///
+/// # Examples
+///
+/// ```rust
+/// use bitcoin_primitives::block::{Block, Checked};
+///
+/// fn count_transactions(block: &Block<Checked>) -> usize { block.transactions().len() }
+/// ```
+///
+/// The same function does not compile against an unchecked block:
+///
+/// ```compile_fail
+/// use bitcoin_primitives::block::{Block, Unchecked};
+///
+/// fn count_transactions(block: &Block<Unchecked>) -> usize { block.transactions().len() }
+/// ```
+///
+/// [`validate`]: Block<Unchecked>::validate
+/// [`assume_checked`]: Block<Unchecked>::assume_checked
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg(feature = "alloc")]
 pub enum Checked {}
@@ -266,7 +506,9 @@ impl Validation for Checked {
     const IS_CHECKED: bool = true;
 }
 
-/// Marker that the block's merkle root has not been validated.
+/// Marker that the block has not passed the checks in [`validate`].
+///
+/// [`validate`]: Block<Unchecked>::validate
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg(feature = "alloc")]
 pub enum Unchecked {}
@@ -292,6 +534,7 @@ where
 {
     type Err = encoding::FromHexError<BlockDecoderError>;
 
+    #[inline]
     fn from_str(s: &str) -> Result<Self, Self::Err> { encoding::decode_from_hex(s) }
 }
 
@@ -347,7 +590,7 @@ impl encoding::Decode for Block<Unchecked> {
 }
 
 #[cfg(feature = "alloc")]
-encoding::encoder_newtype! {
+encoding::encoder_newtype_exact! {
     /// The encoder for the [`Block`] type.
     #[derive(Debug, Clone)]
     pub struct BlockEncoder<'e>(
@@ -362,51 +605,87 @@ type BlockInnerDecoder = Decoder2<HeaderDecoder, VecDecoder<Transaction>>;
 crate::decoder_newtype! {
     /// The decoder for the [`Block`] type.
     ///
-    /// This decoder can only produce a `Block<Unchecked>`.
+    /// This decoder can only produce a [`Block<Unchecked>`].
+    ///
+    /// Decoding fails if the block weight exceeds the maximum block weight of 4,000,000 weight
+    /// units, or if any of its transactions fail to decode (see [`TransactionDecoder`]).
+    ///
+    /// [`TransactionDecoder`]: crate::transaction::TransactionDecoder
     #[derive(Debug, Clone)]
     pub struct BlockDecoder(BlockInnerDecoder);
 
     /// Constructs a new [`Block`] decoder.
     pub const fn new() -> Self { Self(Decoder2::new(HeaderDecoder::new(), VecDecoder::new())) }
 
+    fn map_push_bytes_err(err: <BlockInnerDecoder as encoding::Decoder>::Error) -> BlockDecoderError {
+        BlockDecoderError(error::BlockDecoderErrorInner::Decode(err))
+    }
+
     fn end(result: Result<(Header, Vec<Transaction>), <BlockInnerDecoder as encoding::Decoder>::Error>) -> Result<Block, BlockDecoderError> {
-        let (header, transactions) = result.map_err(BlockDecoderError)?;
+        let (header, transactions) =
+            result.map_err(error::BlockDecoderErrorInner::Decode).map_err(BlockDecoderError)?;
+        let weight = block_weight_wu(&transactions);
+        if weight > crate::transaction::MAX_BLOCK_WEIGHT.to_wu() {
+            return Err(BlockDecoderError(error::BlockDecoderErrorInner::BlockTooHeavy(weight)));
+        }
         Ok(Self::Output::new_unchecked(header, transactions))
     }
 }
 
+/// Computes the consensus weight, in weight units, of a decoded block.
+#[cfg(feature = "alloc")]
+fn block_weight_wu(transactions: &[Transaction]) -> u64 {
+    // The 80-byte header and the transaction count prefix are non-witness data.
+    let header_and_count = 80 + crate::compact_size_encode(transactions.len()).as_slice().len();
+    let mut weight = (header_and_count as u64) * 4;
+    for tx in transactions {
+        weight = weight.saturating_add(crate::transaction::transaction_weight(tx).to_wu());
+    }
+    weight
+}
+
 /// Computes the Merkle root for a list of transactions.
 ///
-/// Returns `None` if the iterator was empty, or if the transaction list contains
-/// consecutive duplicates which would trigger CVE 2012-2459. Blocks with duplicate
-/// transactions will always be invalid, so there is no harm in us refusing to
-/// compute their merkle roots.
+/// # Returns
 ///
-/// Unless you are certain your transaction list is nonempty and has no duplicates,
-/// you should not unwrap the `Option` returned by this method!
+/// [`None`] if the iterator was empty, or if the transaction list contains consecutive duplicates
+/// which would trigger CVE-2012-2459. Blocks with duplicate transactions will always be invalid, so
+/// there is no harm in us refusing to compute their Merkle roots.
+///
+/// Unless you are certain your transaction list is nonempty and has no duplicates, you should not
+/// unwrap the [`Option`] returned by this method!
 #[cfg(feature = "alloc")]
-pub fn compute_merkle_root(transactions: &[Transaction]) -> Option<TxMerkleNode> {
-    let hashes = transactions.iter().map(Transaction::compute_txid);
+pub fn compute_merkle_root<T>(transactions: T) -> Option<TxMerkleNode>
+where
+    T: IntoIterator,
+    T::Item: Borrow<Transaction>,
+{
+    let hashes = transactions.into_iter().map(|t| t.borrow().compute_txid());
     TxMerkleNode::calculate_root(hashes)
 }
 
 /// Computes the Merkle root of transactions hashed for witness.
 ///
-/// Returns `None` if the iterator was empty, or if the transaction list contains
-/// consecutive duplicates which would trigger CVE 2012-2459. Blocks with duplicate
-/// transactions will always be invalid, so there is no harm in us refusing to
-/// compute their merkle roots.
+/// # Returns
 ///
-/// Unless you are certain your transaction list is nonempty and has no duplicates,
-/// you should not unwrap the `Option` returned by this method!
+/// [`None`] if the iterator was empty, or if the transaction list contains consecutive duplicates
+/// which would trigger CVE-2012-2459. Blocks with duplicate transactions will always be invalid, so
+/// there is no harm in us refusing to compute their Merkle roots.
+///
+/// Unless you are certain your transaction list is nonempty and has no duplicates, you should not
+/// unwrap the [`Option`] returned by this method!
 #[cfg(feature = "alloc")]
-pub fn compute_witness_root(transactions: &[Transaction]) -> Option<WitnessMerkleNode> {
-    let hashes = transactions.iter().enumerate().map(|(i, t)| {
+pub fn compute_witness_root<T>(transactions: T) -> Option<WitnessMerkleNode>
+where
+    T: IntoIterator,
+    T::Item: Borrow<Transaction>,
+{
+    let hashes = transactions.into_iter().enumerate().map(|(i, t)| {
         if i == 0 {
             // Replace the first hash with zeroes.
             Wtxid::COINBASE
         } else {
-            t.compute_wtxid()
+            t.borrow().compute_wtxid()
         }
     });
     WitnessMerkleNode::calculate_root(hashes)
@@ -419,28 +698,24 @@ fn witness_commitment_from_coinbase(coinbase: &Transaction) -> Option<WitnessCom
     }
 
     // Commitment is in the last output that starts with magic bytes.
-    if let Some(pos) = coinbase.outputs.iter().rposition(|o| {
-        o.script_pubkey.len() >= 38 && o.script_pubkey.as_bytes()[0..6] == WITNESS_COMMITMENT_MAGIC
-    }) {
-        let bytes =
-            <[u8; 32]>::try_from(&coinbase.outputs[pos].script_pubkey.as_bytes()[6..38]).unwrap();
+    coinbase.outputs.iter().rev().find_map(|o| {
+        let payload = o.script_pubkey.as_bytes().strip_prefix(&WITNESS_COMMITMENT_MAGIC)?;
+        let bytes = <[u8; 32]>::try_from(payload.get(..32)?).ok()?;
         Some(WitnessCommitment::from_byte_array(bytes))
-    } else {
-        None
-    }
+    })
 }
 
 /// Bitcoin block header.
 ///
-/// Contains all the block's information except the actual transactions, but
-/// including a root of a [Merkle tree] committing to all transactions in the block.
+/// Contains all the block's information except the actual transactions, but including a root of a
+/// [Merkle tree] committing to all transactions in the block.
 ///
 /// [Merkle tree]: https://en.wikipedia.org/wiki/Merkle_tree
 ///
 /// # Bitcoin Core References
 ///
 /// * [CBlockHeader definition](https://github.com/bitcoin/bitcoin/blob/345457b542b6a980ccfbc868af0970a6f91d1b82/src/primitives/block.h#L20)
-#[derive(Copy, PartialEq, Eq, Clone, PartialOrd, Ord, Hash)]
+#[derive(Copy, PartialEq, Eq, Clone, Hash)]
 pub struct Header {
     /// Block version, now repurposed for soft fork signalling.
     pub version: Version,
@@ -462,22 +737,68 @@ impl Header {
     pub const SIZE: usize = 4 + 32 + 32 + 4 + 4 + 4; // 80
 
     /// Returns the block hash.
-    // This is the same as `Encodable` but done manually because `Encodable` isn't in `primitives`.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use bitcoin_primitives::block::{Header, Version};
+    /// use bitcoin_primitives::merkle_tree::TxMerkleNode;
+    /// use bitcoin_primitives::{BlockHash, BlockTime, CompactTarget};
+    ///
+    /// let mut header = Header {
+    ///     version: Version::TWO,
+    ///     prev_blockhash: BlockHash::GENESIS_PREVIOUS_BLOCK_HASH,
+    ///     merkle_root: TxMerkleNode::from_byte_array([0xab; 32]),
+    ///     time: BlockTime::from_u32(1_231_006_505),
+    ///     bits: CompactTarget::from_consensus(0x1d00_ffff),
+    ///     nonce: 0,
+    /// };
+    /// let block_hash = header.block_hash();
+    ///
+    /// header.nonce += 1;
+    /// assert_ne!(header.block_hash(), block_hash);
+    /// ```
+    #[inline]
     pub fn block_hash(&self) -> BlockHash {
         let hash = hashes::encode_to_hash::<_, sha256d::HashEngine>(self);
         BlockHash::from_byte_array(hash.to_byte_array())
     }
 }
 
+impl Ord for Header {
+    /// Orders headers lexicographically by their consensus serialization.
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        let key = |h: &Self| {
+            (
+                h.version.to_consensus().to_le_bytes(),
+                h.prev_blockhash.to_byte_array(),
+                h.merkle_root.to_byte_array(),
+                h.time.to_u32().to_le_bytes(),
+                h.bits.to_consensus_u32().to_le_bytes(),
+                h.nonce.to_le_bytes(),
+            )
+        };
+        key(self).cmp(&key(other))
+    }
+}
+
+impl PartialOrd for Header {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) }
+}
+
 #[cfg(feature = "hex")]
 impl core::str::FromStr for Header {
     type Err = encoding::FromHexError<HeaderDecoderError>;
 
+    #[inline]
     fn from_str(s: &str) -> Result<Self, Self::Err> { encoding::decode_from_hex(s) }
 }
 
 #[cfg(feature = "hex")]
 impl fmt::Display for Header {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::Display::fmt(&HexPrimitive(self), f)
     }
@@ -485,6 +806,7 @@ impl fmt::Display for Header {
 
 #[cfg(feature = "hex")]
 impl fmt::LowerHex for Header {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::LowerHex::fmt(&HexPrimitive(self), f)
     }
@@ -492,12 +814,14 @@ impl fmt::LowerHex for Header {
 
 #[cfg(feature = "hex")]
 impl fmt::UpperHex for Header {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::UpperHex::fmt(&HexPrimitive(self), f)
     }
 }
 
 impl fmt::Debug for Header {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.debug_struct("Header")
             .field("block_hash", &self.block_hash())
@@ -514,6 +838,7 @@ impl fmt::Debug for Header {
 impl encoding::Encode for Header {
     type Encoder<'e> = HeaderEncoder<'e>;
 
+    #[inline]
     fn encoder(&self) -> Self::Encoder<'_> {
         HeaderEncoder::new(encoding::Encoder6::new(
             self.version.encoder(),
@@ -585,6 +910,7 @@ crate::decoder_newtype! {
 }
 
 impl HeaderDecoder {
+    #[inline]
     fn from_inner(e: <HeaderInnerDecoder as encoding::Decoder>::Error) -> HeaderDecoderError {
         match e {
             encoding::Decoder6Error::First(e) => HeaderDecoderError::Version(e),
@@ -621,14 +947,13 @@ impl From<&Header> for BlockHash {
 /// * [BIP-0009 - Version bits with timeout and delay](https://github.com/bitcoin/bips/blob/master/bip-0009.mediawiki) (current usage)
 /// * [BIP-0034 - Block v2, Height in Coinbase](https://github.com/bitcoin/bips/blob/master/bip-0034.mediawiki)
 #[derive(Copy, PartialEq, Eq, Clone, Debug, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Version(i32);
 
 impl Version {
-    /// The original Bitcoin Block v1.
+    /// The original Bitcoin block v1.
     pub const ONE: Self = Self(1);
 
-    /// BIP-0034 Block v2.
+    /// BIP-0034 block v2.
     pub const TWO: Self = Self(2);
 
     /// BIP-0009 compatible version number that does not signal for any softforks.
@@ -704,8 +1029,31 @@ impl Default for Version {
     fn default() -> Self { Self::NO_SOFT_FORK_SIGNALLING }
 }
 
+#[cfg(feature = "serde")]
+impl Serialize for Version {
+    #[inline]
+    fn serialize<S>(&self, s: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        i32::serialize(&self.to_consensus(), s)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> Deserialize<'de> for Version {
+    #[inline]
+    fn deserialize<D>(d: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(Self::from_consensus(i32::deserialize(d)?))
+    }
+}
+
 impl encoding::Encode for Version {
     type Encoder<'e> = VersionEncoder<'e>;
+    #[inline]
     fn encoder(&self) -> Self::Encoder<'_> {
         VersionEncoder::new(encoding::ArrayEncoder::without_length_prefix(
             self.to_consensus().to_le_bytes(),
@@ -751,31 +1099,58 @@ pub mod error {
 
     #[rustfmt::skip]                // Keep public re-exports separate.
     #[doc(no_inline)]
-    pub use units::block::{BlockHeightDecoderError, TooBigForRelativeHeightError};
+    pub use units::block::{BlockHeightDecoderError, BlockCountOverflowError};
     #[doc(inline)]
     pub use crate::hash_types::BlockHashDecoderError;
 
-    /// An error consensus decoding a [`Block`](super::Block).
+    /// An error consensus decoding a [`Block`].
+    ///
+    /// [`Block`]: super::Block
     #[cfg(feature = "alloc")]
     #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct BlockDecoderError(pub(super) <super::BlockInnerDecoder as encoding::Decoder>::Error);
+    pub struct BlockDecoderError(pub(super) BlockDecoderErrorInner);
+
+    #[cfg(feature = "alloc")]
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(super) enum BlockDecoderErrorInner {
+        /// Error decoding the block header or transactions.
+        Decode(<super::BlockInnerDecoder as encoding::Decoder>::Error),
+        /// Block weight exceeds the maximum block weight.
+        BlockTooHeavy(u64),
+    }
 
     #[cfg(feature = "alloc")]
     impl From<Infallible> for BlockDecoderError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     #[cfg(feature = "alloc")]
     impl fmt::Display for BlockDecoderError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            write_err!(f, "block decoder error"; self.0)
+            match self.0 {
+                BlockDecoderErrorInner::Decode(ref e) => write_err!(f, "block decoder error"; e),
+                BlockDecoderErrorInner::BlockTooHeavy(weight) => write!(
+                    f,
+                    "block weight {} exceeds the maximum of {}",
+                    weight,
+                    crate::transaction::MAX_BLOCK_WEIGHT.to_wu()
+                ),
+            }
         }
     }
 
     #[cfg(feature = "alloc")]
     #[cfg(feature = "std")]
     impl std::error::Error for BlockDecoderError {
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
+        #[inline]
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            match self.0 {
+                BlockDecoderErrorInner::Decode(ref e) => Some(e),
+                BlockDecoderErrorInner::BlockTooHeavy(_) => None,
+            }
+        }
     }
 
     /// Invalid block error.
@@ -785,7 +1160,8 @@ pub mod error {
     pub enum InvalidBlockError {
         /// Header Merkle root does not match the calculated Merkle root.
         InvalidMerkleRoot,
-        /// The witness commitment in coinbase transaction does not match the calculated `witness_root`.
+        /// The witness commitment in the coinbase transaction does not match the calculated
+        /// witness root.
         InvalidWitnessCommitment,
         /// Block has no transactions (missing coinbase).
         NoTransactions,
@@ -795,16 +1171,21 @@ pub mod error {
 
     #[cfg(feature = "alloc")]
     impl From<Infallible> for InvalidBlockError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     #[cfg(feature = "alloc")]
     impl fmt::Display for InvalidBlockError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
                 Self::InvalidMerkleRoot =>
                     write!(f, "header Merkle root does not match the calculated Merkle root"),
-                Self::InvalidWitnessCommitment => write!(f, "the witness commitment in coinbase transaction does not match the calculated witness_root"),
+                Self::InvalidWitnessCommitment => write!(
+                    f,
+                    "the witness commitment in the coinbase transaction does not match the calculated witness root"
+                ),
                 Self::NoTransactions => write!(f, "block has no transactions (missing coinbase)"),
                 Self::InvalidCoinbase =>
                     write!(f, "the first transaction is not a valid coinbase transaction"),
@@ -815,6 +1196,7 @@ pub mod error {
     #[cfg(feature = "alloc")]
     #[cfg(feature = "std")]
     impl std::error::Error for InvalidBlockError {
+        #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             match self {
                 Self::InvalidMerkleRoot => None,
@@ -825,7 +1207,9 @@ pub mod error {
         }
     }
 
-    /// An error consensus decoding a `Header`.
+    /// An error consensus decoding a [`Header`].
+    ///
+    /// [`Header`]: super::Header
     #[derive(Debug, Clone, PartialEq, Eq)]
     #[non_exhaustive]
     pub enum HeaderDecoderError {
@@ -844,10 +1228,12 @@ pub mod error {
     }
 
     impl From<Infallible> for HeaderDecoderError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for HeaderDecoderError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match *self {
                 Self::Version(ref e) => write_err!(f, "header decoder error"; e),
@@ -862,6 +1248,7 @@ pub mod error {
 
     #[cfg(feature = "std")]
     impl std::error::Error for HeaderDecoderError {
+        #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             match *self {
                 Self::Version(ref e) => Some(e),
@@ -874,15 +1261,19 @@ pub mod error {
         }
     }
 
-    /// An error consensus decoding a `Version`.
+    /// An error consensus decoding a [`Version`].
+    ///
+    /// [`Version`]: super::Version
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct VersionDecoderError(pub(super) encoding::UnexpectedEofError);
 
     impl From<Infallible> for VersionDecoderError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for VersionDecoderError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             write_err!(f, "version decoder error"; self.0)
         }
@@ -890,6 +1281,7 @@ pub mod error {
 
     #[cfg(feature = "std")]
     impl std::error::Error for VersionDecoderError {
+        #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
     }
 }
@@ -897,6 +1289,7 @@ pub mod error {
 #[cfg(feature = "arbitrary")]
 #[cfg(feature = "alloc")]
 impl<'a> Arbitrary<'a> for Block {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         let header = Header::arbitrary(u)?;
         let transactions = Vec::<Transaction>::arbitrary(u)?;
@@ -906,6 +1299,7 @@ impl<'a> Arbitrary<'a> for Block {
 
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for Header {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         Ok(Self {
             version: Version::arbitrary(u)?,
@@ -920,6 +1314,7 @@ impl<'a> Arbitrary<'a> for Header {
 
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for Version {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         // Equally weight known versions and arbitrary versions
         let choice = u.int_in_range(0..=3)?;
@@ -1049,7 +1444,7 @@ mod tests {
             + header.prev_blockhash.as_byte_array().len()
             + header.merkle_root.as_byte_array().len()
             + header.time.to_u32().to_le_bytes().len()
-            + header.bits.to_consensus().to_le_bytes().len()
+            + header.bits.to_consensus_u32().to_le_bytes().len()
             + header.nonce.to_le_bytes().len();
 
         assert_eq!(header_size, Header::SIZE);
@@ -1279,6 +1674,26 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "alloc")]
+    fn header_order_matches_serialization() {
+        let high_bits = Header {
+            version: Version::ONE,
+            prev_blockhash: BlockHash::from_byte_array([0; 32]),
+            merkle_root: TxMerkleNode::from_byte_array([0; 32]),
+            time: BlockTime::from_u32(0),
+            bits: CompactTarget::from_consensus(0x0100_0000),
+            nonce: 0,
+        };
+        let low_bits = Header { bits: CompactTarget::from_consensus(0x0000_0001), ..high_bits };
+
+        assert_eq!(
+            high_bits.cmp(&low_bits),
+            encoding::encode_to_vec(&high_bits).cmp(&encoding::encode_to_vec(&low_bits))
+        );
+        assert!(high_bits < low_bits);
+    }
+
+    #[test]
     fn block_hash_from_header() {
         let header = dummy_header();
         let block_hash = header.block_hash();
@@ -1484,7 +1899,7 @@ mod tests {
         }];
         let block = Block::new_unchecked(header, transactions);
 
-        // Transaction with no inputs uses segwit serialization:
+        // Transaction with no inputs uses SegWit serialization:
         // version (4) + marker (1) + flag (1) + input_count (1) + output_count (1) + lock_time (4)
         let want = "010000009999999999999999999999999999999999999999999999999999999999999999777777777777777777777777777777777777777777777777777777777777777702000000030000000400000001010000000001000000000000";
 
@@ -1700,6 +2115,84 @@ mod tests {
 
     #[test]
     #[cfg(feature = "alloc")]
+    fn block_eq() {
+        let coinbase = Transaction {
+            version: crate::transaction::Version::ONE,
+            lock_time: crate::absolute::LockTime::ZERO,
+            inputs: vec![crate::TxIn::EMPTY_COINBASE],
+            outputs: vec![crate::TxOut {
+                amount: units::Amount::MIN,
+                script_pubkey: crate::script::ScriptBuf::new(),
+            }],
+        };
+
+        let header = dummy_header();
+        let other_header = Header { nonce: header.nonce + 1, ..header };
+
+        assert_eq!(
+            Block::new_unchecked(header, vec![coinbase.clone()]),
+            Block::new_unchecked(header, vec![coinbase.clone()]),
+        );
+
+        assert_ne!(
+            Block::new_unchecked(header, vec![coinbase.clone()]),
+            Block::new_unchecked(other_header, vec![coinbase.clone()]),
+        );
+
+        assert_ne!(
+            Block::new_unchecked(header, vec![coinbase.clone()]),
+            Block::new_unchecked(header, vec![coinbase.clone(), coinbase]),
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    #[cfg(feature = "hex")]
+    fn checked_block_eq_ignores_cached_witness_root() {
+        let mut txin = crate::TxIn::EMPTY_COINBASE;
+        txin.witness.push([11u8; 32]);
+
+        let script_pubkey_bytes = hex::decode_to_array::<38>(
+            "6a24aa21a9ed3cde9e0b9f4ad8f9d0fd66d6b9326cd68597c04fa22ab64b8e455f08d2e31ceb",
+        )
+        .unwrap();
+        let tx1 = Transaction {
+            version: crate::transaction::Version::ONE,
+            lock_time: crate::absolute::LockTime::ZERO,
+            inputs: vec![txin],
+            outputs: vec![crate::TxOut {
+                amount: units::Amount::MIN,
+                script_pubkey: crate::script::ScriptBuf::from_bytes(script_pubkey_bytes.to_vec()),
+            }],
+        };
+        let tx2 = Transaction {
+            version: crate::transaction::Version::ONE,
+            lock_time: crate::absolute::LockTime::ZERO,
+            inputs: vec![crate::TxIn::EMPTY_COINBASE],
+            outputs: vec![crate::TxOut {
+                amount: units::Amount::MIN,
+                script_pubkey: crate::script::ScriptBuf::new(),
+            }],
+        };
+
+        let transactions = vec![tx1, tx2];
+        let mut header = dummy_header();
+        header.merkle_root = compute_merkle_root(&transactions).unwrap();
+        let block = Block::new_unchecked(header, transactions);
+
+        let validated = block.clone().validate().unwrap();
+        assert!(validated.cached_witness_root().is_some());
+        let assumed = block.assume_checked(None);
+        assert!(assumed.cached_witness_root().is_none());
+
+        assert_eq!(validated.header(), assumed.header());
+        assert_eq!(validated.transactions(), assumed.transactions());
+        assert_eq!(encoding::encode_to_vec(&validated), encoding::encode_to_vec(&assumed));
+        assert_eq!(validated, assumed);
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
     #[cfg(feature = "hex")]
     fn block_check_witness_commitment_invalid_witness() {
         let mut txin = crate::TxIn::EMPTY_COINBASE;
@@ -1737,6 +2230,42 @@ mod tests {
         header.merkle_root = compute_merkle_root(&transactions).unwrap();
 
         let block = Block::new_unchecked(header, transactions);
+        assert_eq!(block.check_witness_commitment(), (false, None));
+        assert!(matches!(block.validate(), Err(InvalidBlockError::InvalidWitnessCommitment)));
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    #[cfg_attr(miri, ignore)]
+    fn block_rejects_oversized_trailing_coinbase_witness_item() {
+        let reserved = [11u8; 32];
+        let mut txin = crate::TxIn::EMPTY_COINBASE;
+        txin.witness.push(reserved);
+        // `Witness::iter` stops before an item larger than the decoder cap, hiding this element.
+        txin.witness.push(vec![0u8; 4_000_001]);
+
+        let mut coinbase = Transaction {
+            version: crate::transaction::Version::ONE,
+            lock_time: crate::absolute::LockTime::ZERO,
+            inputs: vec![txin],
+            outputs: vec![],
+        };
+
+        let (_, commitment) = Block::new_unchecked(dummy_header(), vec![coinbase.clone()])
+            .compute_witness_commitment(&reserved)
+            .unwrap();
+        let mut script = Vec::from(WITNESS_COMMITMENT_MAGIC);
+        script.extend_from_slice(commitment.as_byte_array());
+        coinbase.outputs.push(crate::TxOut {
+            amount: units::Amount::MIN,
+            script_pubkey: crate::script::ScriptBuf::from_bytes(script),
+        });
+
+        let transactions = vec![coinbase];
+        let mut header = dummy_header();
+        header.merkle_root = compute_merkle_root(&transactions).unwrap();
+        let block = Block::new_unchecked(header, transactions);
+
         assert_eq!(block.check_witness_commitment(), (false, None));
         assert!(matches!(block.validate(), Err(InvalidBlockError::InvalidWitnessCommitment)));
     }
@@ -1824,17 +2353,17 @@ mod tests {
     #[cfg(feature = "alloc")]
     fn block_decoder_error() {
         fn is_first(err: &BlockDecoderError) -> bool {
-            match err.0 {
-                encoding::Decoder2Error::First(_) => true,
-                encoding::Decoder2Error::Second(_) => false,
-            }
+            matches!(
+                err.0,
+                error::BlockDecoderErrorInner::Decode(encoding::Decoder2Error::First(_))
+            )
         }
 
         fn is_second(err: &BlockDecoderError) -> bool {
-            match err.0 {
-                encoding::Decoder2Error::First(_) => false,
-                encoding::Decoder2Error::Second(_) => true,
-            }
+            matches!(
+                err.0,
+                error::BlockDecoderErrorInner::Decode(encoding::Decoder2Error::Second(_))
+            )
         }
 
         let err_first = Block::decoder().end().unwrap_err();
@@ -1860,6 +2389,69 @@ mod tests {
         assert!(!err_second.to_string().is_empty());
         #[cfg(feature = "std")]
         assert!(std::error::Error::source(&err_second).is_some());
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn block_decoder_rejects_aggregate_weight_over_limit() {
+        fn large_transaction(tag: u8) -> Transaction {
+            Transaction {
+                version: crate::transaction::Version::ONE,
+                lock_time: crate::absolute::LockTime::ZERO,
+                inputs: vec![crate::TxIn {
+                    previous_output: crate::OutPoint {
+                        txid: crate::Txid::from_byte_array([tag; 32]),
+                        vout: 0,
+                    },
+                    script_sig: crate::ScriptSigBuf::from_bytes(vec![tag; 550_000]),
+                    sequence: crate::Sequence::MAX,
+                    witness: crate::Witness::new(),
+                }],
+                outputs: vec![crate::TxOut {
+                    amount: units::Amount::ZERO,
+                    script_pubkey: crate::ScriptPubKeyBuf::new(),
+                }],
+            }
+        }
+
+        // Each transaction is individually valid but together they exceed a block's weight.
+        let transactions = vec![large_transaction(1), large_transaction(2)];
+        let block = Block::new_unchecked(dummy_header(), transactions);
+        let encoded = encoding::encode_to_vec(&block);
+
+        let err = encoding::decode_from_slice::<Block>(&encoded).unwrap_err();
+        assert!(matches!(
+            err,
+            encoding::DecodeError::Parse(BlockDecoderError(
+                error::BlockDecoderErrorInner::BlockTooHeavy(_)
+            ))
+        ));
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn block_weight_wu_matches_expected() {
+        let tx = Transaction {
+            version: crate::transaction::Version::ONE,
+            lock_time: crate::absolute::LockTime::ZERO,
+            inputs: vec![crate::TxIn {
+                previous_output: crate::OutPoint {
+                    txid: crate::Txid::from_byte_array([1u8; 32]),
+                    vout: 0,
+                },
+                script_sig: crate::ScriptSigBuf::new(),
+                sequence: crate::Sequence::MAX,
+                witness: crate::Witness::new(),
+            }],
+            outputs: vec![crate::TxOut {
+                amount: units::Amount::ZERO,
+                script_pubkey: crate::ScriptPubKeyBuf::new(),
+            }],
+        };
+
+        // header_and_count = 80 + 1 (compact size of a single transaction) = 81
+        // weight = 81 * 4 + transaction_weight(tx) = 324 + 240 = 564
+        assert_eq!(block_weight_wu(&[tx]), 564);
     }
 
     #[test]

@@ -28,7 +28,7 @@ use crate::parse_int::{self, PrefixedHexError, UnprefixedHexError};
 #[doc(no_inline)]
 pub use self::error::BlockHeightDecoderError;
 #[doc(no_inline)]
-pub use self::error::TooBigForRelativeHeightError;
+pub use self::error::BlockCountOverflowError;
 
 macro_rules! impl_u32_wrapper {
     {
@@ -39,26 +39,26 @@ macro_rules! impl_u32_wrapper {
         $type_vis struct $newtype($inner_vis u32);
 
         impl $newtype {
-            #[doc = "Constructs a new `"]
+            #[doc = "Constructs a new [`"]
             #[doc = stringify!($newtype)]
-            #[doc = "` from an unprefixed hex string.\n\n"]
+            #[doc = "`] from a prefixed hex string.\n\n"]
             #[doc = "# Errors\n\n"]
-            #[doc = "If the input string is not a valid hex representation of a `"]
+            #[doc = "If the input string is not a valid hex representation of a [`"]
             #[doc = stringify!($newtype)]
-            #[doc = "` or it does not include the `0x` prefix."]
+            #[doc = "`] or it does not include the `0x` prefix."]
             #[inline]
             pub fn from_hex(s: &str) -> Result<Self, PrefixedHexError> {
                 let block_height = parse_int::hex_u32_prefixed(s)?;
                 Ok(Self(block_height))
             }
 
-            #[doc = "Constructs a new `"]
+            #[doc = "Constructs a new [`"]
             #[doc = stringify!($newtype)]
-            #[doc = "` from a prefixed hex string.\n\n"]
+            #[doc = "`] from an unprefixed hex string.\n\n"]
             #[doc = "# Errors\n\n"]
-            #[doc = "If the input string is not a valid hex representation of a `"]
+            #[doc = "If the input string is not a valid hex representation of a [`"]
             #[doc = stringify!($newtype)]
-            #[doc = "` or if it includes the `0x` prefix."]
+            #[doc = "`] or if it includes the `0x` prefix."]
             #[inline]
             pub fn from_unprefixed_hex(s: &str) -> Result<Self, UnprefixedHexError> {
                 let block_height = parse_int::hex_u32_unprefixed(s)?;
@@ -107,8 +107,9 @@ macro_rules! impl_u32_wrapper {
 
         #[cfg(feature = "arbitrary")]
         impl<'a> Arbitrary<'a> for $newtype {
+            #[inline]
             fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
-                let choice = u.int_in_range(0..=2)?;
+                let choice = u.int_in_range(0..=3)?;
                 match choice {
                     0 => Ok(Self::ZERO),
                     1 => Ok(Self::MIN),
@@ -149,14 +150,15 @@ impl BlockHeight {
     #[inline]
     pub const fn to_u32(self) -> u32 { self.0 }
 
-    /// Attempt to subtract two [`BlockHeight`]s, returning `None` if overflow occurred.
+    /// Attempts to subtract two [`BlockHeight`]s, returning [`None`] if overflow occurred.
     #[inline]
     #[must_use]
     pub fn checked_sub(self, other: Self) -> Option<BlockHeightInterval> {
         self.to_u32().checked_sub(other.to_u32()).map(BlockHeightInterval)
     }
 
-    /// Attempt to add an interval to this [`BlockHeight`], returning `None` if overflow occurred.
+    /// Attempts to add an interval to this [`BlockHeight`], returning [`None`] if overflow
+    /// occurred.
     #[inline]
     #[must_use]
     pub fn checked_add(self, other: BlockHeightInterval) -> Option<Self> {
@@ -165,7 +167,7 @@ impl BlockHeight {
 
     /// Saturating integer addition.
     ///
-    /// Computes self + rhs, saturating at `BlockHeight::MAX` instead of overflowing.
+    /// Computes self + rhs, saturating at [`BlockHeight::MAX`] instead of overflowing.
     #[inline]
     #[must_use]
     pub const fn saturating_add(self, rhs: BlockHeightInterval) -> Self {
@@ -174,7 +176,7 @@ impl BlockHeight {
 
     /// Saturating integer subtraction.
     ///
-    /// Computes self - rhs, saturating at `BlockHeight::MIN` instead of overflowing.
+    /// Computes self - rhs, saturating at [`BlockHeight::MIN`] instead of overflowing.
     #[inline]
     #[must_use]
     pub const fn saturating_sub(self, rhs: BlockHeightInterval) -> Self {
@@ -248,8 +250,9 @@ impl_u32_wrapper! {
     ///
     /// Block interval is an integer type representing a difference between the heights of two blocks.
     ///
-    /// This type is not meant for constructing relative height based timelocks. It is a general
-    /// purpose block interval abstraction. For locktimes please see [`locktime::relative::NumberOfBlocks`].
+    /// This type is not meant for constructing relative block count based timelocks. It is a
+    /// general purpose block interval abstraction. For locktimes please see
+    /// [`locktime::relative::NumberOfBlocks`].
     #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
     pub struct BlockHeightInterval(u32);
 }
@@ -258,7 +261,7 @@ impl BlockHeightInterval {
     /// Block interval 0.
     pub const ZERO: Self = Self(0);
 
-    /// The minimum block interval, equivalent to `Self::ZERO`.
+    /// The minimum block interval, equivalent to [`Self::ZERO`].
     pub const MIN: Self = Self::ZERO;
 
     /// The maximum block interval.
@@ -272,14 +275,14 @@ impl BlockHeightInterval {
     #[inline]
     pub const fn to_u32(self) -> u32 { self.0 }
 
-    /// Attempt to subtract two [`BlockHeightInterval`]s, returning `None` if overflow occurred.
+    /// Attempts to subtract two [`BlockHeightInterval`]s, returning [`None`] if overflow occurred.
     #[inline]
     #[must_use]
     pub fn checked_sub(self, other: Self) -> Option<Self> {
         self.to_u32().checked_sub(other.to_u32()).map(Self)
     }
 
-    /// Attempt to add two [`BlockHeightInterval`]s, returning `None` if overflow occurred.
+    /// Attempts to add two [`BlockHeightInterval`]s, returning [`None`] if overflow occurred.
     #[inline]
     #[must_use]
     pub fn checked_add(self, other: Self) -> Option<Self> {
@@ -292,24 +295,26 @@ crate::internal_macros::impl_fmt_traits_for_u32_wrapper!(BlockHeightInterval);
 impl From<relative::NumberOfBlocks> for BlockHeightInterval {
     /// Converts a [`locktime::relative::NumberOfBlocks`] to a [`BlockHeightInterval`].
     ///
-    /// A relative locktime block height has a maximum value of `u16::MAX` where as a
-    /// [`BlockHeightInterval`] is a thin wrapper around a `u32`, the two types are not interchangeable.
+    /// A relative locktime block count has a maximum value of `u16::MAX` where as a
+    /// [`BlockHeightInterval`] is a thin wrapper around a `u32`, the two types are not
+    /// interchangeable.
     #[inline]
-    fn from(h: relative::NumberOfBlocks) -> Self { Self::from_u32(h.to_height().into()) }
+    fn from(h: relative::NumberOfBlocks) -> Self { Self::from_u32(h.to_count().into()) }
 }
 
 impl TryFrom<BlockHeightInterval> for relative::NumberOfBlocks {
-    type Error = TooBigForRelativeHeightError;
+    type Error = BlockCountOverflowError;
 
     /// Converts a [`BlockHeightInterval`] to a [`locktime::relative::NumberOfBlocks`].
     ///
-    /// A relative locktime block height has a maximum value of `u16::MAX` where as a
-    /// [`BlockHeightInterval`] is a thin wrapper around a `u32`, the two types are not interchangeable.
+    /// A relative locktime block count has a maximum value of `u16::MAX` where as a
+    /// [`BlockHeightInterval`] is a thin wrapper around a `u32`, the two types are not
+    /// interchangeable.
     #[inline]
     fn try_from(h: BlockHeightInterval) -> Result<Self, Self::Error> {
         u16::try_from(h.to_u32())
-            .map(Self::from)
-            .map_err(|_| TooBigForRelativeHeightError(h.into()))
+            .map(Self::from_count)
+            .map_err(|_| BlockCountOverflowError(h.into()))
     }
 }
 
@@ -331,7 +336,7 @@ impl BlockMtp {
     /// for some use cases e.g., folding a sum of intervals.
     pub const ZERO: Self = Self(0);
 
-    /// The minimum block MTP, equivalent to `Self::ZERO`.
+    /// The minimum block MTP, equivalent to [`Self::ZERO`].
     pub const MIN: Self = Self::ZERO;
 
     /// The maximum block MTP.
@@ -356,14 +361,14 @@ impl BlockMtp {
         Self::from_u32(u32::from(timestamps[5]))
     }
 
-    /// Attempt to subtract two [`BlockMtp`]s, returning `None` if overflow occurred.
+    /// Attempts to subtract two [`BlockMtp`]s, returning [`None`] if overflow occurred.
     #[inline]
     #[must_use]
     pub fn checked_sub(self, other: Self) -> Option<BlockMtpInterval> {
         self.to_u32().checked_sub(other.to_u32()).map(BlockMtpInterval)
     }
 
-    /// Attempt to add an interval to this [`BlockMtp`], returning `None` if overflow occurred.
+    /// Attempts to add an interval to this [`BlockMtp`], returning [`None`] if overflow occurred.
     #[inline]
     #[must_use]
     pub fn checked_add(self, other: BlockMtpInterval) -> Option<Self> {
@@ -408,7 +413,7 @@ impl BlockMtpInterval {
     /// Block MTP interval 0.
     pub const ZERO: Self = Self(0);
 
-    /// The minimum block MTP interval, equivalent to `Self::ZERO`.
+    /// The minimum block MTP interval, equivalent to [`Self::ZERO`].
     pub const MIN: Self = Self::ZERO;
 
     /// The maximum block MTP interval.
@@ -454,14 +459,14 @@ impl BlockMtpInterval {
         relative::NumberOf512Seconds::from_seconds_ceil(self.to_u32())
     }
 
-    /// Attempt to subtract two [`BlockMtpInterval`]s, returning `None` if overflow occurred.
+    /// Attempts to subtract two [`BlockMtpInterval`]s, returning [`None`] if overflow occurred.
     #[inline]
     #[must_use]
     pub fn checked_sub(self, other: Self) -> Option<Self> {
         self.to_u32().checked_sub(other.to_u32()).map(Self)
     }
 
-    /// Attempt to add two [`BlockMtpInterval`]s, returning `None` if overflow occurred.
+    /// Attempts to add two [`BlockMtpInterval`]s, returning [`None`] if overflow occurred.
     #[inline]
     #[must_use]
     pub fn checked_add(self, other: Self) -> Option<Self> {
@@ -472,7 +477,7 @@ impl BlockMtpInterval {
 crate::internal_macros::impl_fmt_traits_for_u32_wrapper!(BlockMtpInterval);
 
 impl From<relative::NumberOf512Seconds> for BlockMtpInterval {
-    /// Converts a [`locktime::relative::NumberOf512Seconds`] to a [`BlockMtpInterval `].
+    /// Converts a [`locktime::relative::NumberOf512Seconds`] to a [`BlockMtpInterval`].
     ///
     /// A relative locktime MTP interval has a resolution of 512 seconds, and a maximum value
     /// of `u16::MAX` 512-second intervals. [`BlockMtpInterval`] may take the full range of
@@ -486,6 +491,7 @@ crate::internal_macros::impl_op_for_references! {
     impl ops::Sub<BlockHeight> for BlockHeight {
         type Output = BlockHeightInterval;
 
+        #[track_caller]
         fn sub(self, rhs: BlockHeight) -> Self::Output {
             let interval = self.to_u32() - rhs.to_u32();
             BlockHeightInterval::from_u32(interval)
@@ -496,6 +502,7 @@ crate::internal_macros::impl_op_for_references! {
     impl ops::Add<BlockHeightInterval> for BlockHeight {
         type Output = BlockHeight;
 
+        #[track_caller]
         fn add(self, rhs: BlockHeightInterval) -> Self::Output {
             let height = self.to_u32() + rhs.to_u32();
             BlockHeight::from_u32(height)
@@ -506,6 +513,7 @@ crate::internal_macros::impl_op_for_references! {
     impl ops::Sub<BlockHeightInterval> for BlockHeight {
         type Output = BlockHeight;
 
+        #[track_caller]
         fn sub(self, rhs: BlockHeightInterval) -> Self::Output {
             let height = self.to_u32() - rhs.to_u32();
             BlockHeight::from_u32(height)
@@ -516,6 +524,7 @@ crate::internal_macros::impl_op_for_references! {
     impl ops::Add<BlockHeightInterval> for BlockHeightInterval {
         type Output = BlockHeightInterval;
 
+        #[track_caller]
         fn add(self, rhs: BlockHeightInterval) -> Self::Output {
             let height = self.to_u32() + rhs.to_u32();
             BlockHeightInterval::from_u32(height)
@@ -526,6 +535,7 @@ crate::internal_macros::impl_op_for_references! {
     impl ops::Sub<BlockHeightInterval> for BlockHeightInterval {
         type Output = BlockHeightInterval;
 
+        #[track_caller]
         fn sub(self, rhs: BlockHeightInterval) -> Self::Output {
             let height = self.to_u32() - rhs.to_u32();
             BlockHeightInterval::from_u32(height)
@@ -536,6 +546,7 @@ crate::internal_macros::impl_op_for_references! {
     impl ops::Sub<BlockMtp> for BlockMtp {
         type Output = BlockMtpInterval;
 
+        #[track_caller]
         fn sub(self, rhs: BlockMtp) -> Self::Output {
             let interval = self.to_u32() - rhs.to_u32();
             BlockMtpInterval::from_u32(interval)
@@ -546,6 +557,7 @@ crate::internal_macros::impl_op_for_references! {
     impl ops::Add<BlockMtpInterval> for BlockMtp {
         type Output = BlockMtp;
 
+        #[track_caller]
         fn add(self, rhs: BlockMtpInterval) -> Self::Output {
             let height = self.to_u32() + rhs.to_u32();
             BlockMtp::from_u32(height)
@@ -556,6 +568,7 @@ crate::internal_macros::impl_op_for_references! {
     impl ops::Sub<BlockMtpInterval> for BlockMtp {
         type Output = BlockMtp;
 
+        #[track_caller]
         fn sub(self, rhs: BlockMtpInterval) -> Self::Output {
             let height = self.to_u32() - rhs.to_u32();
             BlockMtp::from_u32(height)
@@ -566,6 +579,7 @@ crate::internal_macros::impl_op_for_references! {
     impl ops::Add<BlockMtpInterval> for BlockMtpInterval {
         type Output = BlockMtpInterval;
 
+        #[track_caller]
         fn add(self, rhs: BlockMtpInterval) -> Self::Output {
             let height = self.to_u32() + rhs.to_u32();
             BlockMtpInterval::from_u32(height)
@@ -576,6 +590,7 @@ crate::internal_macros::impl_op_for_references! {
     impl ops::Sub<BlockMtpInterval> for BlockMtpInterval {
         type Output = BlockMtpInterval;
 
+        #[track_caller]
         fn sub(self, rhs: BlockMtpInterval) -> Self::Output {
             let height = self.to_u32() - rhs.to_u32();
             BlockMtpInterval::from_u32(height)
@@ -638,13 +653,15 @@ pub mod error {
 
     /// Error returned when the block interval is too big to be used as a relative lock time.
     #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct TooBigForRelativeHeightError(pub(super) u32);
+    pub struct BlockCountOverflowError(pub(super) u32);
 
-    impl From<Infallible> for TooBigForRelativeHeightError {
+    impl From<Infallible> for BlockCountOverflowError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
-    impl fmt::Display for TooBigForRelativeHeightError {
+    impl fmt::Display for BlockCountOverflowError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             write!(
                 f,
@@ -656,25 +673,30 @@ pub mod error {
     }
 
     #[cfg(feature = "std")]
-    impl std::error::Error for TooBigForRelativeHeightError {
+    impl std::error::Error for BlockCountOverflowError {
+        #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             let Self(_) = self;
             None
         }
     }
 
-    /// An error consensus decoding a `BlockHeight`.
+    /// An error consensus decoding a [`BlockHeight`].
+    ///
+    /// [`BlockHeight`]: super::BlockHeight
     #[cfg(feature = "encoding")]
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct BlockHeightDecoderError(pub(super) encoding::UnexpectedEofError);
 
     #[cfg(feature = "encoding")]
     impl From<Infallible> for BlockHeightDecoderError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     #[cfg(feature = "encoding")]
     impl fmt::Display for BlockHeightDecoderError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             write_err!(f, "block height decoder error"; self.0)
         }
@@ -683,6 +705,7 @@ pub mod error {
     #[cfg(feature = "encoding")]
     #[cfg(feature = "std")]
     impl std::error::Error for BlockHeightDecoderError {
+        #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
     }
 }
@@ -709,7 +732,7 @@ mod tests {
         assert_eq!(interval, 100);
 
         let interval_from_height: BlockHeightInterval =
-            relative::NumberOfBlocks::from(10u16).into();
+            relative::NumberOfBlocks::from_count(10).into();
         assert_eq!(interval_from_height.to_u32(), 10u32);
 
         let invalid_height_greater =
@@ -946,7 +969,7 @@ mod tests {
     #[test]
     #[cfg(feature = "alloc")]
     fn error_display_is_non_empty() {
-        // TooBigForRelativeHeightError - block interval too big for relative height
+        // BlockCountOverflowError - block interval too big for a number of blocks
         let big_interval = BlockHeightInterval::from_u32(u32::MAX);
         let e = relative::NumberOfBlocks::try_from(big_interval).unwrap_err();
         assert!(!e.to_string().is_empty());

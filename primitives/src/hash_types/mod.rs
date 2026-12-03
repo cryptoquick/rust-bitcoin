@@ -6,13 +6,11 @@
 
 mod block_hash;
 mod ntxid;
-#[cfg(feature = "alloc")]
 mod script_hash;
 mod transaction_merkle_node;
 mod txid;
 mod witness_commitment;
 mod witness_merkle_node;
-#[cfg(feature = "alloc")]
 mod witness_script_hash;
 mod wtxid;
 
@@ -21,25 +19,27 @@ mod wtxid;
 pub use self::{
     block_hash::{BlockHash, BlockHashDecoder, BlockHashDecoderError, BlockHashEncoder},
     ntxid::Ntxid,
+    script_hash::ScriptHash,
     transaction_merkle_node::{TxMerkleNode, TxMerkleNodeEncoder, TxMerkleNodeDecoder, TxMerkleNodeDecoderError},
     txid::{Txid},
     wtxid::Wtxid,
     witness_commitment::WitnessCommitment,
-    witness_merkle_node::WitnessMerkleNode,
+    witness_merkle_node::{WitnessMerkleNode, WitnessMerkleNodeEncoder, WitnessMerkleNodeDecoder, WitnessMerkleNodeDecoderError},
+    witness_script_hash::WScriptHash,
 };
 #[cfg(feature = "alloc")]
 #[doc(inline)]
 pub use self::{
-    script_hash::{RedeemScriptSizeError, ScriptHash},
-    witness_script_hash::{WScriptHash, WitnessScriptSizeError},
+    script_hash::{RedeemScriptError, RedeemScriptSizeError},
+    witness_script_hash::WitnessScriptSizeError,
 };
 
 /// Adds trait impls to a bytelike type.
 ///
 /// Implements:
 ///
-/// * `AsRef[u8; $len]`
-/// * `AsRef[u8]`
+/// * `AsRef<[u8; $len]>`
+/// * `AsRef<[u8]>`
 /// * `Borrow<[u8; $len]>`
 /// * `Borrow<[u8]>`
 ///
@@ -50,21 +50,23 @@ pub use self::{
 /// * `$gen: $gent` - the generic type(s) and trait bound(s).
 macro_rules! impl_bytelike_traits {
     ($ty:ident, $len:expr $(, $gen:ident: $gent:ident)*) => {
-        impl $crate::_export::_core::convert::AsRef<[u8; { $len }]> for $ty {
+        impl core::convert::AsRef<[u8; { $len }]> for $ty {
             #[inline]
             fn as_ref(&self) -> &[u8; { $len }] { self.as_byte_array() }
         }
 
-        impl $crate::_export::_core::convert::AsRef<[u8]> for $ty {
+        impl core::convert::AsRef<[u8]> for $ty {
             #[inline]
             fn as_ref(&self) -> &[u8] { self.as_byte_array() }
         }
 
-        impl $crate::_export::_core::borrow::Borrow<[u8; { $len }]> for $ty {
+        impl core::borrow::Borrow<[u8; { $len }]> for $ty {
+            #[inline]
             fn borrow(&self) -> &[u8; { $len }] { self.as_byte_array() }
         }
 
-        impl $crate::_export::_core::borrow::Borrow<[u8]> for $ty {
+        impl core::borrow::Borrow<[u8]> for $ty {
+            #[inline]
             fn borrow(&self) -> &[u8] { self.as_byte_array() }
         }
     };
@@ -179,17 +181,15 @@ pub mod serde_details {
         type Value = [u8; N];
 
         fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("a bytestring")
+            write!(formatter, "a sequence of {} bytes", N)
         }
 
         fn visit_bytes<E>(self, v: &[u8]) -> core::result::Result<Self::Value, E>
         where
             E: de::Error,
         {
-            let bytes = <[u8; N]>::try_from(v).map_err(|_| {
-                // from_slice only errors on incorrect length
-                E::invalid_length(v.len(), &stringify!(N))
-            })?;
+            // `try_from` only errors on incorrect length.
+            let bytes = <[u8; N]>::try_from(v).map_err(|_| E::invalid_length(v.len(), &self))?;
 
             Ok(bytes)
         }
@@ -209,7 +209,6 @@ mod tests {
     #[cfg(feature = "serde")]
     fn dummy_test_case() -> Txid { DUMMY_TXID_HEX_STR.parse::<Txid>().unwrap() }
 
-    #[cfg(feature = "alloc")]
     fn ab_test_case() -> (Txid, &'static str) {
         let mut a = [0xab; 32];
         a[0] = 0xff; // Just so we can see which way the array is printing.
@@ -229,6 +228,16 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "serde")]
+    fn serde_non_human_readable_wrong_length() {
+        use alloc::string::ToString as _;
+
+        let ser = bincode::serialize(&[0u8; 31].as_slice()).unwrap();
+        let err = bincode::deserialize::<Txid>(&ser).unwrap_err();
+        assert!(err.to_string().contains(" 32 "));
+    }
+
+    #[test]
     #[cfg(feature = "serde")] // Implies alloc and hex
     fn serde_non_human_readable_roundtrips() {
         let tc = dummy_test_case();
@@ -237,9 +246,8 @@ mod tests {
         assert_eq!(got, tc);
     }
 
+    // Debug printing works with and without the "hex" feature.
     #[test]
-    // This is solely to test that we can debug print WITH and WITHOUT "hex" so its ok to require "alloc".
-    #[cfg(feature = "alloc")]
     fn debug() {
         let (tc, want) = ab_test_case();
         let got = alloc::format!("{:?}", tc);
@@ -262,7 +270,7 @@ mod tests {
     }
 
     macro_rules! byte_array_roundtrip_test {
-        ($($name:ident, $ty:ident, $len:expr, $byte:expr $(, $check:ident)?);* $(;)?) => {
+        ($($name:ident, $ty:ident, $len:expr, $byte:expr);* $(;)?) => {
             $(
                 #[test]
                 fn $name() {
@@ -270,10 +278,7 @@ mod tests {
                     let value = $ty::from_byte_array(bytes);
 
                     assert_eq!(value.to_byte_array(), bytes);
-                    $(
-                        let _ = stringify!($check);
-                        assert_eq!(value.as_byte_array(), &bytes);
-                    )?
+                    assert_eq!(value.as_byte_array(), &bytes);
                 }
             )*
         }
@@ -282,14 +287,14 @@ mod tests {
     #[rustfmt::skip]
     byte_array_roundtrip_test! {
         txid_byte_array_roundtrip, Txid, 32, 0x12;
-        ntxid_byte_array_roundtrip, Ntxid, 32, 0x13, as_byte_array;
-        wtxid_byte_array_roundtrip, Wtxid, 32, 0x14, as_byte_array;
+        ntxid_byte_array_roundtrip, Ntxid, 32, 0x13;
+        wtxid_byte_array_roundtrip, Wtxid, 32, 0x14;
         block_hash_byte_array_roundtrip, BlockHash, 32, 0x15;
         tx_merkle_node_byte_array_roundtrip, TxMerkleNode, 32, 0x16;
         witness_merkle_node_byte_array_roundtrip, WitnessMerkleNode, 32, 0x17;
-        witness_commitment_byte_array_roundtrip, WitnessCommitment, 32, 0x18, as_byte_array;
-        script_hash_byte_array_roundtrip, ScriptHash, 20, 0x19, as_byte_array;
-        wscript_hash_byte_array_roundtrip, WScriptHash, 32, 0x1a, as_byte_array;
+        witness_commitment_byte_array_roundtrip, WitnessCommitment, 32, 0x18;
+        script_hash_byte_array_roundtrip, ScriptHash, 20, 0x19;
+        wscript_hash_byte_array_roundtrip, WScriptHash, 32, 0x1a;
     }
 
     macro_rules! hex_roundtrip_test_display {
@@ -352,7 +357,9 @@ mod tests {
 
     #[rustfmt::skip]
     hex_roundtrip_test_lower_hex! {
+        txid_lower_hex_roundtrip, Txid, 32, 0x34;
         ntxid_lower_hex_roundtrip, Ntxid, 32, 0x1c;
+        wtxid_lower_hex_roundtrip, Wtxid, 32, 0x35;
         block_hash_lower_hex_roundtrip, BlockHash, 32, 0x1d;
         tx_merkle_node_lower_hex_roundtrip, TxMerkleNode, 32, 0x1e;
         witness_merkle_node_lower_hex_roundtrip, WitnessMerkleNode, 32, 0x1f;

@@ -23,11 +23,11 @@ use bincode::serialize;
 use bitcoin::bip32::{ChildNumber, Xpriv, Xpub};
 use bitcoin::locktime::{absolute, relative};
 use bitcoin::sighash::{EcdsaSighashType, TapSighashType};
-use bitcoin::taproot::{self, ControlBlock, LeafVersion, TapTree, TaprootBuilder};
+use bitcoin::taproot::{self, LeafVersion, TapTree, TaprootBuilder};
 use bitcoin::witness::Witness;
 use bitcoin::{
-    ecdsa, hex, Address, LegacyPublicKey, NetworkKind, OutPoint, ScriptSigBuf, TapScriptBuf, Txid,
-    WifKey,
+    ecdsa, hex, Address, AddressParams, LegacyPublicKey, OutPoint, ScriptSigBuf, TapScriptBuf,
+    Txid, WifKey,
 };
 
 #[test]
@@ -51,7 +51,7 @@ fn serde_regression_absolute_lock_time_time() {
 
 #[test]
 fn serde_regression_relative_lock_time_height() {
-    let t = relative::LockTime::from(relative::NumberOfBlocks::from(0xCAFE_u16));
+    let t = relative::LockTime::from(relative::NumberOfBlocks::from_count(0xCAFE));
 
     let got = serialize(&t).unwrap();
     let want = include_bytes!("data/serde/relative_lock_time_blocks_bincode") as &[_];
@@ -110,7 +110,7 @@ fn serde_regression_witness() {
 fn serde_regression_address() {
     let s = include_str!("data/serde/public_key_hex");
     let pk = s.trim().parse::<LegacyPublicKey>().unwrap();
-    let addr = Address::p2pkh(pk, NetworkKind::Main);
+    let addr = Address::p2pkh(pk, AddressParams::MAINNET);
 
     let got = serialize(&addr).unwrap();
     let want = include_bytes!("data/serde/address_bincode") as &[_];
@@ -147,16 +147,6 @@ fn serde_regression_ecdsa_sig() {
 
     let got = serialize(&sig).unwrap();
     let want = include_bytes!("data/serde/ecdsa_sig_bincode") as &[_];
-    assert_eq!(got, want)
-}
-
-#[test]
-fn serde_regression_control_block() {
-    let s = include_str!("data/serde/control_block_hex");
-    let block = ControlBlock::decode(&hex::decode_to_vec(s.trim()).unwrap()).unwrap();
-
-    let got = serialize(&block).unwrap();
-    let want = include_bytes!("data/serde/control_block_bincode") as &[_];
     assert_eq!(got, want)
 }
 
@@ -205,7 +195,8 @@ fn serde_regression_taproot_sig() {
 fn serde_regression_taptree() {
     let ver = LeafVersion::from_consensus(0).unwrap();
     let script = TapScriptBuf::from(vec![0u8, 1u8, 2u8]);
-    let mut builder = TaprootBuilder::new().add_leaf_with_ver(1, script.clone(), ver).unwrap();
+    let mut builder =
+        TaprootBuilder::new().add_leaf_with_ver(1, script.clone().into(), ver).unwrap();
     builder = builder.add_leaf(1, script).unwrap();
     let tree = TapTree::try_from(builder).unwrap();
 

@@ -2,7 +2,46 @@
 
 //! A witness.
 //!
-//! This module contains the [`Witness`] struct and related methods to operate on it
+//! This module contains the [`Witness`] struct and related methods to operate on it.
+//!
+//! # Examples
+//!
+//! A P2WPKH spend:
+//!
+//! ```rust
+//! use bitcoin_primitives::witness::Witness;
+//!
+//! let signature = [0xab; 72];
+//! let public_key = [0xcd; 33];
+//!
+//! let witness = Witness::from_slice(&[signature.as_slice(), public_key.as_slice()]);
+//!
+//! assert_eq!(witness.len(), 2);
+//! assert!(!witness.is_empty());
+//! assert_eq!(witness.get(0), Some(signature.as_slice()));
+//! assert_eq!(witness.last(), Some(public_key.as_slice()));
+//!
+//! // Serialized size includes a compact-size element count and a prefix per element.
+//! assert_eq!(witness.size(), 1 + (1 + 72) + (1 + 33));
+//! ```
+//!
+//! A P2WSH spend is assembled incrementally, ending with the witness script itself:
+//!
+//! ```rust
+//! use bitcoin_primitives::witness::Witness;
+//!
+//! let witness_script = [0x51];
+//!
+//! let mut witness = Witness::new();
+//! assert!(witness.is_empty());
+//!
+//! witness.push([]); // Empty element, for the OP_CHECKMULTISIG off-by-one.
+//! witness.push([0xab; 72]);
+//! witness.push(witness_script);
+//!
+//! assert_eq!(witness.last(), Some(witness_script.as_slice()));
+//! assert_eq!(witness.iter().count(), 3);
+//! ```
 
 use core::fmt;
 use core::ops::Index;
@@ -12,8 +51,7 @@ use arbitrary::{Arbitrary, Unstructured};
 #[cfg(doc)]
 use encoding::Decoder4;
 use encoding::{
-    self, BytesEncoder, CompactSizeDecoder, CompactSizeEncoder, Decoder as _, DecoderStatus,
-    Encoder2,
+    self, BytesEncoder, CompactSizeDecoder, CompactSizeEncoder, DecoderStatus, Encoder2,
 };
 #[cfg(feature = "hex")]
 use hex::DecodeVariableLengthBytesError;
@@ -45,19 +83,25 @@ const MAX_WITNESS_STACK_ITEMS: usize = 4_000_000;
 /// single witness item cannot exceed what fits in a block.
 const MAX_WITNESS_ITEM_SIZE: usize = 4_000_000;
 
+/// Maximum total serialized byte size of a witness stack, including its count and length prefixes.
+///
+/// This is an anti-DoS limit based on Bitcoin's 4MB block weight limit.
+/// The serialized witness stack is part of a block, so its size cannot exceed what fits in a block.
+const MAX_WITNESS_SIZE: usize = 4_000_000;
+
 /// The Witness is the data used to unlock bitcoin since the [SegWit upgrade].
 ///
-/// Can be logically seen as an array of bytestrings, i.e. `Vec<Vec<u8>>`, and it is serialized on the wire
-/// in that format. You can convert between this type and `Vec<Vec<u8>>` by using [`Witness::from_slice`]
+/// Can be logically seen as an array of bytestrings, i.e. [`Vec<Vec<u8>>`], and it is serialized on the wire
+/// in that format. You can convert between this type and [`Vec<Vec<u8>>`] by using [`Witness::from_slice`]
 /// and [`Witness::to_vec`].
 ///
-/// For serialization and deserialization performance it is stored internally as a single `Vec`,
+/// For serialization and deserialization performance it is stored internally as a single [`Vec`],
 /// saving some allocations.
 ///
-/// [SegWit upgrade]: <https://github.com/bitcoin/bips/blob/master/bip-0143.mediawiki>
+/// [SegWit upgrade]: <https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki>
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Witness {
-    /// Contains the witness `Vec<Vec<u8>>` serialization.
+    /// Contains the witness [`Vec<Vec<u8>>`] serialization.
     ///
     /// Does not include the initial length prefix indicating the number of elements. Each element
     /// however, does include a [`CompactSize`] indicating the element length. The number of
@@ -89,7 +133,26 @@ impl Witness {
         Self { content: Vec::new(), witness_elements: 0, indices_start: 0 }
     }
 
-    /// Constructs a new [`Witness`] object from a slice of bytes slices where each slice is a witness item.
+    /// Constructs a new [`Witness`] object from a slice of byte slices where each slice is a witness
+    /// item.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the starting offset of the last element within the encoded bytes exceeds
+    /// `u32::MAX`, i.e., if the sum of the lengths of the elements before the last one, including
+    /// their length prefixes, is larger than that maximum.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use bitcoin_primitives::witness::Witness;
+    ///
+    /// let mut witness = Witness::from_slice(&[b"A", b"B", b"C", b"D"]);
+    ///
+    /// assert_eq!(witness.get(0), Some(b"A".as_slice()));
+    /// assert_eq!(witness.get(3), Some(b"D".as_slice()));
+    /// ```
+    #[track_caller]
     pub fn from_slice<T: AsRef<[u8]>>(slice: &[T]) -> Self {
         let witness_elements = slice.len();
         let index_size = witness_elements * 4;
@@ -121,7 +184,7 @@ impl Witness {
     #[inline]
     pub fn is_empty(&self) -> bool { self.witness_elements == 0 }
 
-    /// Returns a struct implementing [`Iterator`].
+    /// Returns an iterator over the witness elements.
     #[must_use = "iterators are lazy and do nothing unless consumed"]
     #[inline]
     pub fn iter(&self) -> Iter<'_> {
@@ -134,22 +197,22 @@ impl Witness {
 
     /// Returns the number of bytes this witness contributes to a transaction's total size.
     ///
-    /// # Panics
+    /// # Examples
     ///
-    /// If the size calculation overflows.
+    /// ```rust
+    /// use bitcoin_primitives::witness::Witness;
+    ///
+    /// let witness = Witness::from_slice(&[[0xab; 72].as_slice(), [0xcd; 33].as_slice()]);
+    ///
+    /// // 1 + (1 + 72) + (1 + 33), not 72 + 33.
+    /// assert_eq!(witness.size(), 108);
+    /// assert_eq!(Witness::new().size(), 1); // 1 byte for the '0' encoded as compact size.
+    /// ```
     pub fn size(&self) -> usize {
-        let mut size: usize = 0;
-
-        size += CompactSizeEncoder::encoded_size(self.witness_elements);
-        size += self
-            .iter()
-            .map(|witness_element| {
-                let len = witness_element.len();
-                CompactSizeEncoder::encoded_size(len) + len
-            })
-            .sum::<usize>();
-
-        size
+        // `indices_start` is the length of every serialized element, each with its own compact
+        // size length prefix. Using it keeps the count in sync with the encoding even for a
+        // witness holding an item larger than the witness iterator will yield.
+        CompactSizeEncoder::encoded_size(self.witness_elements) + self.indices_start
     }
 
     /// Clears the witness.
@@ -161,12 +224,34 @@ impl Witness {
     }
 
     /// Pushes a new element on the witness, requires an allocation.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the witness would've held more than `u32::MAX` bytes of elements after the push.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use bitcoin_primitives::witness::Witness;
+    ///
+    /// let witness_script = [0x51];
+    ///
+    /// // A P2WSH spend, script last.
+    /// let mut witness = Witness::new();
+    /// witness.push([]); // Empty element, for the OP_CHECKMULTISIG off-by-one.
+    /// witness.push([0xab; 72]);
+    /// witness.push(witness_script);
+    ///
+    /// assert_eq!(witness.last(), Some(witness_script.as_slice()));
+    /// ```
     #[inline]
+    #[track_caller]
     pub fn push<T: AsRef<[u8]>>(&mut self, new_element: T) {
         self.push_slice(new_element.as_ref());
     }
 
     /// Pushes a new element slice onto the witness stack.
+    #[track_caller]
     fn push_slice(&mut self, new_element: &[u8]) {
         self.witness_elements += 1;
         let previous_content_end = self.indices_start;
@@ -199,10 +284,11 @@ impl Witness {
     ///
     /// `index` is 0-based from the end, where 0 is the last element, 1 is the second-to-last, etc.
     ///
-    /// Returns `None` if the requested index is beyond the witness's elements.
+    /// Returns [`None`] if the requested index is beyond the witness's elements.
     ///
     /// # Examples
-    /// ```
+    ///
+    /// ```rust
     /// use bitcoin_primitives::witness::Witness;
     ///
     /// let mut witness = Witness::new();
@@ -217,6 +303,7 @@ impl Witness {
     /// assert_eq!(witness.get_back(3), Some(b"A".as_slice()));
     /// assert_eq!(witness.get_back(4), None);
     /// ```
+    #[inline]
     pub fn get_back(&self, index: usize) -> Option<&[u8]> {
         if self.witness_elements <= index {
             None
@@ -241,6 +328,20 @@ impl Witness {
     /// # Errors
     ///
     /// This function will return an error if any of the hex strings are invalid.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use bitcoin_primitives::witness::Witness;
+    ///
+    /// let witness = Witness::from_hex(["ab", "cdef"])?;
+    /// assert_eq!(witness.get(0), Some([0xab].as_slice()));
+    /// assert_eq!(witness.get(1), Some([0xcd, 0xef].as_slice()));
+    ///
+    /// // An empty element is the empty string.
+    /// assert_eq!(Witness::from_hex(["", "51"])?.get(0), Some([].as_slice()));
+    /// # Ok::<_, hex::DecodeVariableLengthBytesError>(())
+    /// ```
     #[cfg(feature = "hex")]
     pub fn from_hex<I, T>(iter: I) -> Result<Self, DecodeVariableLengthBytesError>
     where
@@ -256,9 +357,9 @@ impl Witness {
     }
 }
 
-/// Correctness Requirements: value must always fit within u32
-// This is duplicated in `bitcoin::blockdata::witness`, if you change it please do so over there also.
+/// Correctness requirements: `value` must always fit within a `u32`.
 #[inline]
+#[track_caller]
 fn encode_cursor(bytes: &mut [u8], start_of_indices: usize, index: usize, value: usize) {
     let start = start_of_indices + index * 4;
     let end = start + 4;
@@ -268,7 +369,7 @@ fn encode_cursor(bytes: &mut [u8], start_of_indices: usize, index: usize, value:
 
 #[inline]
 fn decode_cursor(bytes: &[u8], start_of_indices: usize, index: usize) -> Option<usize> {
-    let start = start_of_indices + index * 4;
+    let start = start_of_indices.checked_add(index.checked_mul(4)?)?;
     let pos = bytes.get_array::<4>(start).map(|index_bytes| u32::from_ne_bytes(*index_bytes))?;
     usize::try_from(pos).ok()
 }
@@ -279,6 +380,7 @@ impl encoding::Encode for Witness {
     where
         Self: 'e;
 
+    #[inline]
     fn encoder(&self) -> Self::Encoder<'_> {
         let num_elements = CompactSizeEncoder::new(self.len());
         let witness_elements =
@@ -317,10 +419,13 @@ pub struct WitnessDecoder {
     /// - `None` means we're currently reading the length.
     /// - `Some(n)` means we're reading element data with `n` bytes remaining.
     element_bytes_remaining: Option<usize>,
+    /// Running total of serialized witness bytes decoded so far.
+    serialized_size: usize,
 }
 
 impl WitnessDecoder {
     /// Constructs a new witness decoder.
+    #[inline]
     pub const fn new() -> Self {
         Self {
             content: Vec::new(),
@@ -329,11 +434,13 @@ impl WitnessDecoder {
             element_idx: 0,
             element_length_decoder: CompactSizeDecoder::new_with_limit(MAX_WITNESS_ITEM_SIZE),
             element_bytes_remaining: None,
+            serialized_size: 0,
         }
     }
 }
 
 impl Default for WitnessDecoder {
+    #[inline]
     fn default() -> Self { Self::new() }
 }
 
@@ -350,15 +457,17 @@ impl encoding::Decoder for WitnessDecoder {
             if self
                 .witness_count_decoder
                 .push_bytes(bytes)
-                .map_err(|e| E(Inner::LengthPrefixDecode(e)))?
+                .map_err(Inner::LengthPrefixDecode)
+                .map_err(E)?
                 .needs_more()
             {
                 return Ok(DecoderStatus::NeedsMore);
             }
             // Take ownership of the decoder in order to consume it.
             let decoder = core::mem::take(&mut self.witness_count_decoder);
-            let witness_elements = decoder.end().map_err(|e| E(Inner::LengthPrefixDecode(e)))?;
+            let witness_elements = decoder.end().map_err(Inner::LengthPrefixDecode).map_err(E)?;
             self.witness_elements = Some(witness_elements);
+            self.serialized_size = crate::compact_size_encode(witness_elements).as_slice().len();
 
             // Short circuit for zero witness elements.
             if witness_elements == 0 {
@@ -412,18 +521,29 @@ impl encoding::Decoder for WitnessDecoder {
                 if self
                     .element_length_decoder
                     .push_bytes(bytes)
-                    .map_err(|e| E(Inner::LengthPrefixDecode(e)))?
+                    .map_err(Inner::LengthPrefixDecode)
+                    .map_err(E)?
                     .needs_more()
                 {
                     return Ok(DecoderStatus::NeedsMore);
                 }
 
                 // Take ownership of the decoder so we can consume it.
-                let decoder = core::mem::take(&mut self.element_length_decoder);
-                let element_length = decoder.end().map_err(|e| E(Inner::LengthPrefixDecode(e)))?;
+                let decoder = core::mem::replace(
+                    &mut self.element_length_decoder,
+                    CompactSizeDecoder::new_with_limit(MAX_WITNESS_ITEM_SIZE),
+                );
+                let element_length = decoder.end().map_err(Inner::LengthPrefixDecode).map_err(E)?;
 
                 // keep the element length prefix in the content area.
                 let encoded_compact_size = crate::compact_size_encode(element_length);
+                self.serialized_size = self
+                    .serialized_size
+                    .saturating_add(encoded_compact_size.as_slice().len())
+                    .saturating_add(element_length);
+                if self.serialized_size > MAX_WITNESS_SIZE {
+                    return Err(E(Inner::WitnessTooLarge(self.serialized_size)));
+                }
                 self.content.extend_from_slice(encoded_compact_size.as_slice());
 
                 if element_length == 0 {
@@ -444,7 +564,9 @@ impl encoding::Decoder for WitnessDecoder {
 
         let Some(witness_elements) = self.witness_elements else {
             // Never read the witness element count.
-            return Err(E(Inner::UnexpectedEof(UnexpectedEofError { missing_elements: 0 })));
+            return Err(UnexpectedEofError { missing_elements: 0 })
+                .map_err(Inner::UnexpectedEof)
+                .map_err(E);
         };
 
         let remaining = witness_elements - self.element_idx;
@@ -473,7 +595,9 @@ impl encoding::Decoder for WitnessDecoder {
 
             Ok(Witness { content: self.content, witness_elements, indices_start })
         } else {
-            Err(E(Inner::UnexpectedEof(UnexpectedEofError { missing_elements: remaining })))
+            Err(UnexpectedEofError { missing_elements: remaining })
+                .map_err(Inner::UnexpectedEof)
+                .map_err(E)
         }
     }
 
@@ -483,10 +607,7 @@ impl encoding::Decoder for WitnessDecoder {
             self.witness_count_decoder.read_limit()
         } else {
             // Reading an element.
-            match self.element_bytes_remaining {
-                None => self.element_length_decoder.read_limit(),
-                Some(remaining) => remaining,
-            }
+            self.element_bytes_remaining.unwrap_or_else(|| self.element_length_decoder.read_limit())
         }
     }
 }
@@ -498,7 +619,7 @@ impl<T: core::borrow::Borrow<[u8]>> PartialEq<[T]> for Witness {
         if self.len() != rhs.len() {
             return false;
         }
-        self.iter().zip(rhs).all(|(left, right)| left == right.borrow())
+        self.iter().eq(rhs.iter().map(<T as core::borrow::Borrow<[u8]>>::borrow))
     }
 }
 
@@ -599,6 +720,7 @@ impl fmt::Debug for Witness {
 /// prefixed with its compact size encoded length.
 #[cfg(feature = "hex")]
 impl fmt::LowerHex for Witness {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::LowerHex::fmt(&HexPrimitive(self), f)
     }
@@ -606,13 +728,14 @@ impl fmt::LowerHex for Witness {
 
 #[cfg(feature = "hex")]
 impl fmt::UpperHex for Witness {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::UpperHex::fmt(&HexPrimitive(self), f)
     }
 }
 
 /// An iterator returning individual witness elements.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct Iter<'a> {
     inner: &'a [u8],
     indices_start: usize,
@@ -659,30 +782,14 @@ impl<'a> IntoIterator for &'a Witness {
 
 impl<T: AsRef<[u8]>> FromIterator<T> for Witness {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
-        let mut decoder = WitnessDecoder::new();
+        let v: Vec<T> = iter.into_iter().collect();
+        Self::from_slice(&v)
+    }
+}
 
-        // We can't count the number of witness elements without consuming the iterator.
-        // So instead, we build up the full push_bytes buffer and then push it all at once.
-        // We'll start with a 256 byte buffer to double the initial WitnessDecoder size.
-        let mut buffer = Vec::with_capacity(256);
-        let mut witness_elements = 0;
-
-        // For each witness element, the decoder expects an element length, followed by
-        // the data itself. The iterator's yielded elements do not include the length prefix,
-        // so we add them.
-        for elem in iter {
-            let encoded = crate::compact_size_encode(elem.as_ref().len());
-            buffer.extend_from_slice(encoded.as_slice());
-            buffer.extend_from_slice(elem.as_ref());
-            witness_elements += 1;
-        }
-
-        let witness_count = crate::compact_size_encode(witness_elements);
-        let _ = decoder.push_bytes(&mut witness_count.as_slice());
-
-        let _ = decoder.push_bytes(&mut buffer.as_slice());
-
-        decoder.end().expect("witness_elements in decoder is equal to number of provided elements")
+impl<T: AsRef<[u8]>> Extend<T> for Witness {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
+        iter.into_iter().for_each(|elem| self.push(elem));
     }
 }
 
@@ -730,10 +837,9 @@ impl<'de> serde::Deserialize<'de> for Witness {
                 self,
                 mut a: A,
             ) -> Result<Self::Value, A::Error> {
-                let mut ret = match a.size_hint() {
-                    Some(len) => Vec::with_capacity(len),
-                    None => Vec::new(),
-                };
+                let mut ret: Vec<Vec<u8>> = Vec::with_capacity(
+                    internals::serde::cautious_size_hint::<Vec<u8>>(a.size_hint()),
+                );
 
                 while let Some(elem) = a.next_element::<String>()? {
                     let vec = hex::decode_to_vec(&elem).map_err(serde::de::Error::custom)?;
@@ -819,13 +925,14 @@ impl Default for Witness {
 
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for Witness {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         let arbitrary_bytes = Vec::<Vec<u8>>::arbitrary(u)?;
         Ok(Self::from_slice(&arbitrary_bytes))
     }
 }
 
-/// Cast a decoded length prefix to a `usize`.
+/// Casts a decoded length prefix to a `usize`.
 ///
 /// This function is basically just defensive. For all sane use cases the length prefix should be
 /// less than `MAX_VEC_SIZE` (on a 32-bit machine). If the value is bigger that `u16::MAX` and we
@@ -835,6 +942,7 @@ impl<'a> Arbitrary<'a> for Witness {
 ///
 /// The compact size may be bigger than what can be represented in a `usize` on a 16-bit machine but
 /// this shouldn't happen if we created the witness because one would get an OOM error before that.
+#[inline]
 fn cast_to_usize_if_valid(n: u64) -> Option<usize> {
     /// Maximum size, in bytes, of a vector we are allowed to decode.
     const MAX_VEC_SIZE: u64 = 4_000_000;
@@ -947,31 +1055,44 @@ pub mod error {
         LengthPrefixDecode(CompactSizeDecoderError),
         /// Not enough bytes given to decoder.
         UnexpectedEof(UnexpectedEofError),
+        /// The combined serialized witness elements exceed the maximum size.
+        WitnessTooLarge(usize),
     }
 
     impl From<Infallible> for WitnessDecoderError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for WitnessDecoderError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             use WitnessDecoderErrorInner as E;
 
             match self.0 {
-                E::LengthPrefixDecode(ref e) => write_err!(f, "vec decoder error"; e),
-                E::UnexpectedEof(ref e) => write_err!(f, "decoder error"; e),
+                E::LengthPrefixDecode(ref e) =>
+                    write_err!(f, "failed to decode witness length prefix"; e),
+                E::UnexpectedEof(ref e) => write_err!(f, "failed to decode witness"; e),
+                E::WitnessTooLarge(size) => write!(
+                    f,
+                    "serialized witness size of {} bytes exceeds the maximum of {}",
+                    size,
+                    super::MAX_WITNESS_SIZE
+                ),
             }
         }
     }
 
     #[cfg(feature = "std")]
     impl std::error::Error for WitnessDecoderError {
+        #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             use WitnessDecoderErrorInner as E;
 
             match self.0 {
                 E::LengthPrefixDecode(ref e) => Some(e),
                 E::UnexpectedEof(ref e) => Some(e),
+                E::WitnessTooLarge(_) => None,
             }
         }
     }
@@ -984,10 +1105,12 @@ pub mod error {
     }
 
     impl From<Infallible> for UnexpectedEofError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for UnexpectedEofError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             write!(f, "not enough witness elements for decoder, missing {}", self.missing_elements)
         }
@@ -995,6 +1118,7 @@ pub mod error {
 
     #[cfg(feature = "std")]
     impl std::error::Error for UnexpectedEofError {
+        #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             let Self { missing_elements: _ } = self;
             None
@@ -1003,17 +1127,13 @@ pub mod error {
 }
 
 #[cfg(test)]
-mod test {
-    #[cfg(feature = "alloc")]
+mod tests {
     use alloc::string::ToString;
-    #[cfg(feature = "alloc")]
     use alloc::{format, vec};
     #[cfg(feature = "std")]
     use std::error::Error as _;
 
-    use encoding::check_encode;
-    #[cfg(feature = "alloc")]
-    use encoding::Decode as _;
+    use encoding::{check_encode, Decode as _, Decoder as _};
 
     use super::*;
 
@@ -1093,6 +1213,14 @@ mod test {
         assert_eq!(witness.get_back(2), Some(element_0));
         assert_eq!(witness.get_back(1), Some(element_1));
         assert_eq!(witness.last(), Some(element_2));
+    }
+
+    #[test]
+    fn get_rejects_index_arithmetic_overflow() {
+        let witness = Witness::from([[0x42u8]]);
+        let wrapping_index = usize::MAX / 4 + 1;
+
+        assert_eq!(witness.get(wrapping_index), None);
     }
 
     #[test]
@@ -1256,6 +1384,14 @@ mod test {
     }
 
     #[test]
+    fn oversized_element_does_not_compare_equal_to_different_stack() {
+        let oversized = vec![0u8; MAX_WITNESS_ITEM_SIZE + 1];
+        let witness = Witness::from_slice(&[oversized]);
+
+        assert_ne!(witness, [&[0xAAu8][..]]);
+    }
+
+    #[test]
     #[cfg(feature = "serde")]
     fn serde_bincode_backward_compatibility() {
         let old_witness_format = vec![vec![0u8], vec![2]];
@@ -1276,6 +1412,29 @@ mod test {
         witness.push([2_u8; 72]);
 
         witness
+    }
+
+    #[test]
+    #[cfg(feature = "serde")]
+    fn serde_does_not_trust_size_hint() {
+        use serde::de::value::{Error, SeqAccessDeserializer};
+        use serde::de::{DeserializeSeed, SeqAccess};
+
+        struct FakeHugeHint;
+        impl<'de> SeqAccess<'de> for FakeHugeHint {
+            type Error = Error;
+            fn next_element_seed<T: DeserializeSeed<'de>>(
+                &mut self,
+                _: T,
+            ) -> Result<Option<T::Value>, Error> {
+                Ok(None)
+            }
+            fn size_hint(&self) -> Option<usize> { Some(usize::MAX) }
+        }
+
+        let witness: Witness =
+            serde::Deserialize::deserialize(SeqAccessDeserializer::new(FakeHugeHint)).unwrap();
+        assert!(witness.is_empty());
     }
 
     #[test]
@@ -1305,7 +1464,7 @@ mod test {
     }
 
     #[test]
-    fn test_witness_from_iterator() {
+    fn witness_from_iterator() {
         let bytes1 = [1u8, 2, 3];
         let bytes2 = [4u8, 5];
         let bytes3 = [6u8, 7, 8, 9];
@@ -1319,6 +1478,13 @@ mod test {
         for item in &data {
             witness2.push(item);
         }
+        assert_eq!(witness1, witness2);
+        assert_eq!(witness1.len(), witness2.len());
+        assert_eq!(witness1.to_vec(), witness2.to_vec());
+
+        // Test that extend works the same as manually pushing
+        let mut witness2 = Witness::new();
+        witness2.extend(&data);
         assert_eq!(witness1, witness2);
         assert_eq!(witness1.len(), witness2.len());
         assert_eq!(witness1.to_vec(), witness2.to_vec());
@@ -1338,8 +1504,20 @@ mod test {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)]
+    fn from_iter_does_not_silently_lose_elements() {
+        let n: usize = 4_000_001;
+        let witness: Witness = core::iter::repeat(&[0u8; 0]).take(n).collect();
+        let len = witness.len();
+        assert_eq!(
+            len, n,
+            "from_iter silently produced a witness with {len} elements (expected {n})"
+        );
+    }
+
+    #[test]
     #[cfg(feature = "hex")]
-    fn test_from_hex() {
+    fn from_hex() {
         let hex_strings = [
             "30440220703350f1c8be5b41b4cb03b3b680c4f3337f987514a6b08e16d5d9f81e9b5f72022018fb269ba5b82864c0e1edeaf788829eb332fe34a859cc1f99c4a02edfb5d0df01",
             "0208689fe2cca52d8726cefaf274de8fa61d5faa5e1058ad35b49fb194c035f9a4",
@@ -1409,7 +1587,6 @@ mod test {
         assert_eq!(&got, &want);
     }
 
-    #[cfg(feature = "alloc")]
     fn witness_test_case() -> (Witness, Vec<u8>) {
         let bytes1 = [1u8];
         let bytes2 = [2u8, 3];
@@ -1430,7 +1607,6 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     fn decode_witness_one_single_call() {
         let (want, encoded) = witness_test_case();
 
@@ -1444,7 +1620,6 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     #[allow(clippy::many_single_char_names)]
     fn decode_witness_many_calls() {
         let (want, encoded) = witness_test_case();
@@ -1473,22 +1648,24 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
-    fn decode_max_length() {
+    #[cfg_attr(miri, ignore)]
+    fn decode_max_serialized_size() {
+        let element_len = MAX_WITNESS_SIZE
+            - crate::compact_size_encode(1usize).as_slice().len()
+            - crate::compact_size_encode(MAX_WITNESS_ITEM_SIZE).as_slice().len();
         let mut encoded = Vec::new();
         encoded.extend_from_slice(crate::compact_size_encode(1usize).as_slice());
-        encoded.extend_from_slice(crate::compact_size_encode(4_000_000usize).as_slice());
-        encoded.resize(encoded.len() + 4_000_000, 0u8);
+        encoded.extend_from_slice(crate::compact_size_encode(element_len).as_slice());
+        encoded.resize(encoded.len() + element_len, 0u8);
 
         let mut slice = encoded.as_slice();
         let mut decoder = WitnessDecoder::new();
         decoder.push_bytes(&mut slice).unwrap();
         let witness = decoder.end().unwrap();
-        assert_eq!(witness[0].len(), 4_000_000);
+        assert_eq!(witness[0].len(), element_len);
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     fn decode_length_prefix_error() {
         let mut encoded = Vec::new();
         encoded.extend_from_slice(crate::compact_size_encode(1usize).as_slice());
@@ -1507,7 +1684,6 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     fn decode_empty_witness() {
         // Witness with 0 elements.
         let encoded = vec![0x00];
@@ -1522,7 +1698,6 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     fn decode_single_element() {
         // Witness with 1 element containing [0xAB, 0xCD].
         let encoded = vec![0x01, 0x02, 0xAB, 0xCD];
@@ -1537,7 +1712,6 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     fn decode_empty_element() {
         // Witness with 1 element that is empty (0 bytes).
         let encoded = vec![0x01, 0x00];
@@ -1552,7 +1726,6 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     fn decode_multiple_empty_elements() {
         // Witness with 3 empty elements.
         let encoded = vec![0x03, 0x00, 0x00, 0x00];
@@ -1569,7 +1742,6 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     fn decode_incomplete_witness_count() {
         // 3-byte compact size but only provide 2 bytes.
         let encoded = vec![0xFD, 0x03];
@@ -1583,7 +1755,6 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     fn decode_incomplete_element_length() {
         // Witness count = 1, but element length is incomplete.
         let encoded = vec![0x01, 0xFD, 0x05]; // Element length should be 3 bytes.
@@ -1597,7 +1768,6 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     fn decode_incomplete_element_data() {
         // Witness count = 1, element length = 5, but only 3 bytes of data provided.
         let encoded = vec![0x01, 0x05, 0xAA, 0xBB, 0xCC];
@@ -1611,7 +1781,6 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     fn decoder_read_limit() {
         let mut decoder = Witness::decoder();
         // witness_count_decoder is CompactSize: needs 1 byte.
@@ -1641,7 +1810,6 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     fn decoder_end_without_witness_count_errors() {
         let err = WitnessDecoder::new().end().unwrap_err();
         assert!(matches!(
@@ -1656,7 +1824,6 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     fn decoder_unexpected_eof_error() {
         let mut decoder = WitnessDecoder::new();
         let mut slice = [0x01].as_slice(); // witness element count = 1.
@@ -1670,7 +1837,6 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     fn decode_buffer_resizing() {
         // Create a witness with elements larger than initial 128-byte allocation.
         let large_element = vec![0xFF; 500];
@@ -1691,14 +1857,12 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     fn iter_next_none_if_cursor_decode_fails() {
         let witness = Witness { content: vec![], witness_elements: 1, indices_start: 0 };
         assert!(witness.iter().next().is_none());
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
     fn iter_next_none_if_element_len_too_big() {
         // Element length = 4_000_001 which is larger than MAX_VEC_SIZE (4_000_000).
         let mut content = vec![0xFE];
@@ -1711,7 +1875,12 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
+    fn cast_to_usize_accepts_max_vec_size() {
+        assert_eq!(cast_to_usize_if_valid(4_000_000), Some(4_000_000));
+        assert_eq!(cast_to_usize_if_valid(4_000_001), None);
+    }
+
+    #[test]
     fn witness_debug() {
         let witness = Witness::from_slice(&[&[0xAAu8][..]]);
         let s = format!("{:?}", witness);
@@ -1733,7 +1902,16 @@ mod test {
     }
 
     #[test]
-    #[cfg(feature = "alloc")]
+    fn oversized_public_witness_size_matches_encoding_length() {
+        // Public constructors can hold an oversized item even though Iter::next() rejects it.
+        // size() must not silently omit bytes that Encode will still serialize.
+        let oversized = vec![0u8; MAX_WITNESS_ITEM_SIZE + 1];
+        let witness = Witness::from_slice(&[oversized]);
+
+        assert_eq!(witness.size(), encoding::encode_to_vec(&witness).len());
+    }
+
+    #[test]
     fn witness_encoder_len_matches_encoding_length() {
         use encoding::{Encode as _, ExactSizeEncoder as _};
 
@@ -1833,12 +2011,14 @@ mod test {
         let _ = decode_unchecked(&mut slice);
     }
 
-    #[cfg(feature = "alloc")]
     #[test]
-    fn test_dos_protection() {
+    fn dos_protection() {
+        let element_len = MAX_WITNESS_SIZE
+            - crate::compact_size_encode(MAX_WITNESS_STACK_ITEMS).as_slice().len()
+            - crate::compact_size_encode(MAX_WITNESS_ITEM_SIZE).as_slice().len();
         let mut encoded = Vec::new();
         encoded.extend_from_slice(&[0xFE, 0x00, 0x09, 0x3D, 0x00]); // 4_000_000 (witness count)
-        encoded.extend_from_slice(&[0xFE, 0x00, 0x09, 0x3D, 0x00]); // 4_000_000 (1st element length)
+        encoded.extend_from_slice(crate::compact_size_encode(element_len).as_slice());
 
         let mut slice = encoded.as_slice();
         let mut dec = WitnessDecoder::new();
@@ -1849,5 +2029,68 @@ mod test {
         // No massive allocation occurred.
         assert_eq!(dec.content.len(), 5);
         assert!(dec.content.capacity() < 100_000);
+    }
+
+    #[test]
+    fn element_length_limit_applies_to_every_element() {
+        // 4_000_001, which exceeds `MAX_WITNESS_ITEM_SIZE` but is below the default 32MB compact
+        // size limit. It is therefore only rejected if each element gets a correctly limited
+        // decoder, rather than the first one alone.
+        const OVERSIZED: [u8; 5] = [0xFE, 0x01, 0x09, 0x3D, 0x00];
+
+        // As the first element.
+        let mut encoded = vec![0x01];
+        encoded.extend_from_slice(&OVERSIZED);
+        let mut dec = WitnessDecoder::new();
+        assert!(dec.push_bytes(&mut encoded.as_slice()).is_err());
+
+        // And as a later element, which used to be accepted because the length decoder was
+        // replaced with an unlimited-by-comparison default one after the first element.
+        let mut encoded = vec![0x02, 0x00];
+        encoded.extend_from_slice(&OVERSIZED);
+        let mut dec = WitnessDecoder::new();
+        assert!(dec.push_bytes(&mut encoded.as_slice()).is_err());
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn decode_rejects_witness_over_limit_due_to_aggregate_data() {
+        let element_len = MAX_WITNESS_ITEM_SIZE / 2 + 1;
+
+        let mut first = Vec::new();
+        first.extend_from_slice(crate::compact_size_encode(2usize).as_slice());
+        first.extend_from_slice(crate::compact_size_encode(element_len).as_slice());
+        first.resize(first.len() + element_len, 0);
+
+        let mut decoder = WitnessDecoder::new();
+        let mut first_slice = first.as_slice();
+        assert!(decoder.push_bytes(&mut first_slice).unwrap().needs_more());
+        assert!(first_slice.is_empty());
+
+        let mut second = Vec::new();
+        second.extend_from_slice(crate::compact_size_encode(element_len).as_slice());
+        second.resize(second.len() + element_len, 0);
+
+        let mut second_slice = second.as_slice();
+        assert!(
+            decoder.push_bytes(&mut second_slice).is_err(),
+            "a witness whose aggregate data exceeds MAX_WITNESS_SIZE must be rejected"
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn decode_rejects_witness_over_limit_due_to_prefix_overhead() {
+        let count = MAX_WITNESS_SIZE;
+        let mut encoded = Vec::new();
+        encoded.extend_from_slice(crate::compact_size_encode(count).as_slice());
+        encoded.resize(encoded.len() + count, 0);
+
+        let mut slice = encoded.as_slice();
+        let mut decoder = WitnessDecoder::new();
+        assert!(
+            decoder.push_bytes(&mut slice).is_err(),
+            "empty elements whose length prefixes and count prefix exceed MAX_WITNESS_SIZE must be rejected"
+        );
     }
 }

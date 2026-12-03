@@ -2,8 +2,8 @@
 
 //! Provides type [`LockTime`] that implements the logic around `nLockTime`/`OP_CHECKLOCKTIMEVERIFY`.
 //!
-//! There are two types of lock time: lock-by-height and lock-by-time, distinguished by
-//! whether `LockTime < LOCKTIME_THRESHOLD`. To support these we provide the [`Height`] and
+//! There are two types of lock time: lock by height and lock by time, distinguished by
+//! whether [`LockTime`] < [`LOCK_TIME_THRESHOLD`]. To support these we provide the [`Height`] and
 //! [`MedianTimePast`] types.
 
 pub mod error;
@@ -13,6 +13,8 @@ use core::fmt;
 #[cfg(feature = "arbitrary")]
 use arbitrary::{Arbitrary, Unstructured};
 use internals::error::InputString;
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use self::error::ParseError;
 #[cfg(doc)]
@@ -30,7 +32,7 @@ pub use self::error::LockTimeDecoderError;
 
 /// The Threshold for deciding whether a lock time value is a height or a time (see [Bitcoin Core]).
 ///
-/// `LockTime` values _below_ the threshold are interpreted as block heights, values _above_ (or
+/// [`LockTime`] values _below_ the threshold are interpreted as block heights, values _above_ (or
 /// equal to) the threshold are interpreted as block times (UNIX timestamp, seconds since epoch).
 ///
 /// Bitcoin is able to safely use this value because a block height greater than 500,000,000 would
@@ -79,6 +81,8 @@ pub const LOCK_TIME_THRESHOLD: u32 = 500_000_000;
 pub enum LockTime {
     /// A block height lock time value.
     ///
+    /// A transaction locked to height `h` can be included in block `h+1` or later.
+    ///
     /// # Examples
     ///
     /// ```rust
@@ -91,6 +95,9 @@ pub enum LockTime {
     /// ```
     Blocks(Height),
     /// A UNIX timestamp lock time value.
+    ///
+    /// A transaction locked to time `t` can be included in a block whose previous block has a
+    /// median time past greater than `t`.
     ///
     /// # Examples
     ///
@@ -113,7 +120,7 @@ impl LockTime {
     /// The number of bytes that the locktime contributes to the size of a transaction.
     pub const SIZE: usize = 4; // Serialized length of a u32.
 
-    /// Constructs a new `LockTime` from a prefixed hex string.
+    /// Constructs a new [`LockTime`] from a prefixed hex string.
     ///
     /// # Errors
     ///
@@ -136,7 +143,7 @@ impl LockTime {
         Ok(Self::from_consensus(lock_time))
     }
 
-    /// Constructs a new `LockTime` from an unprefixed hex string.
+    /// Constructs a new [`LockTime`] from an unprefixed hex string.
     ///
     /// # Errors
     ///
@@ -159,7 +166,8 @@ impl LockTime {
         Ok(Self::from_consensus(lock_time))
     }
 
-    /// Constructs a new `LockTime` from an `nLockTime` value or the argument to `OP_CHECKLOCKTIMEVERIFY`.
+    /// Constructs a new [`LockTime`] from an `nLockTime` value or the argument to
+    /// `OP_CHECKLOCKTIMEVERIFY`.
     ///
     /// # Examples
     ///
@@ -181,7 +189,7 @@ impl LockTime {
         }
     }
 
-    /// Constructs a new `LockTime` from `n`, expecting `n` to be a valid block height.
+    /// Constructs a new [`LockTime`] from `n`, expecting `n` to be a valid block height.
     ///
     /// # Note
     ///
@@ -209,7 +217,7 @@ impl LockTime {
         Ok(Self::Blocks(height))
     }
 
-    /// Constructs a new `LockTime` from `n`, expecting `n` to be a median-time-past (MTP)
+    /// Constructs a new [`LockTime`] from `n`, expecting `n` to be a median-time-past (MTP)
     /// which is in range for a locktime.
     ///
     /// # Note
@@ -240,7 +248,8 @@ impl LockTime {
         Ok(Self::Seconds(time))
     }
 
-    /// Returns true if both lock times use the same unit i.e., both height based or both time based.
+    /// Returns `true` if both lock times use the same unit i.e., both height based or both time
+    /// based.
     #[inline]
     pub const fn is_same_unit(self, other: Self) -> bool {
         matches!(
@@ -249,15 +258,15 @@ impl LockTime {
         )
     }
 
-    /// Returns true if this lock time value is a block height.
+    /// Returns `true` if this lock time value is a block height.
     #[inline]
     pub const fn is_block_height(self) -> bool { matches!(self, Self::Blocks(_)) }
 
-    /// Returns true if this lock time value is a block time (UNIX timestamp).
+    /// Returns `true` if this lock time value is a block time (UNIX timestamp).
     #[inline]
     pub const fn is_block_time(self) -> bool { !self.is_block_height() }
 
-    /// Returns true if this timelock constraint is satisfied by the respective `height`/`time`.
+    /// Returns `true` if this timelock constraint is satisfied by the respective `height`/`time`.
     ///
     /// If `self` is a blockheight based lock then it is checked against `height` and if `self` is a
     /// blocktime based lock it is checked against `time`.
@@ -270,8 +279,11 @@ impl LockTime {
     ///
     /// If you do not have, or do not wish to calculate, both parameters consider using:
     ///
-    /// * [`is_satisfied_by_height()`](absolute::LockTime::is_satisfied_by_height)
-    /// * [`is_satisfied_by_time()`](absolute::LockTime::is_satisfied_by_time)
+    /// * [`is_satisfied_by_height()`]
+    /// * [`is_satisfied_by_time()`]
+    ///
+    /// [`is_satisfied_by_height()`]: Self::is_satisfied_by_height
+    /// [`is_satisfied_by_time()`]: Self::is_satisfied_by_time
     ///
     /// # Examples
     ///
@@ -294,14 +306,14 @@ impl LockTime {
         }
     }
 
-    /// Returns true if a transaction with this locktime can be spent in the next block.
+    /// Returns `true` if a transaction with this locktime can be included in the next block.
     ///
     /// If `height` is the current block height of the chain then a transaction with this locktime
     /// can be broadcast for inclusion in the next block.
     ///
     /// # Errors
     ///
-    /// Returns an error if this lock is not lock-by-height.
+    /// Returns an error if this lock is not lock by height.
     #[inline]
     pub fn is_satisfied_by_height(self, height: Height) -> Result<bool, IncompatibleHeightError> {
         match self {
@@ -311,11 +323,11 @@ impl LockTime {
         }
     }
 
-    /// Returns true if a transaction with this locktime can be included in the next block.
+    /// Returns `true` if a transaction with this locktime can be included in the next block.
     ///
     /// # Errors
     ///
-    /// Returns an error if this lock is not lock-by-time.
+    /// Returns an error if this lock is not lock by time.
     #[inline]
     pub fn is_satisfied_by_time(self, mtp: MedianTimePast) -> Result<bool, IncompatibleTimeError> {
         match self {
@@ -324,7 +336,7 @@ impl LockTime {
         }
     }
 
-    /// Returns true if satisfaction of `other` lock time implies satisfaction of this
+    /// Returns `true` if satisfaction of `other` lock time implies satisfaction of this
     /// [`absolute::LockTime`].
     ///
     /// A lock time can only be satisfied by n blocks being mined or n seconds passing. If you have
@@ -358,14 +370,17 @@ impl LockTime {
         }
     }
 
-    /// Returns the inner `u32` value. This is the value used when creating this `LockTime`
+    /// Returns the inner `u32` value. This is the value used when creating this [`LockTime`]
     /// i.e., `n OP_CHECKLOCKTIMEVERIFY` or `nLockTime`.
     ///
     /// # Warning
     ///
-    /// Do not compare values return by this method. The whole point of the `LockTime` type is to
-    /// assist in doing correct comparisons. Either use `is_satisfied_by`, `is_satisfied_by_time`,
-    /// or use the pattern below:
+    /// Do not compare values return by this method. The whole point of the [`LockTime`] type is to
+    /// assist in doing correct comparisons. Either use [`is_satisfied_by`],
+    /// [`is_satisfied_by_time`], or use the pattern below:
+    ///
+    /// [`is_satisfied_by`]: Self::is_satisfied_by
+    /// [`is_satisfied_by_time`]: Self::is_satisfied_by_time
     ///
     /// # Examples
     ///
@@ -454,6 +469,7 @@ impl fmt::Debug for LockTime {
 }
 
 impl fmt::Display for LockTime {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         if f.alternate() {
             match *self {
@@ -567,15 +583,16 @@ impl Height {
     #[inline]
     pub const fn to_u32(self) -> u32 { self.0 }
 
-    /// Returns true if a transaction with this locktime can be included in the next block.
+    /// Returns `true` if a transaction with this locktime can be included in the next block.
     ///
-    /// `self` is value of the `LockTime` and if `height` is the current chain tip then
+    /// `self` is value of the [`LockTime`] and if `height` is the current chain tip then
     /// a transaction with this lock can be broadcast for inclusion in the next block.
     #[inline]
     pub fn is_satisfied_by(self, height: Self) -> bool {
         // Use u64 so that there can be no overflow.
+        // The next block will have a height chain tip + 1
         let next_block_height = u64::from(height.to_u32()) + 1;
-        u64::from(self.to_u32()) <= next_block_height
+        u64::from(self.to_u32()) < next_block_height
     }
 }
 
@@ -587,6 +604,28 @@ impl fmt::Display for Height {
 }
 
 parse_int::impl_parse_str!(Height, ParseHeightError, parser(Height::from_u32));
+
+#[cfg(feature = "serde")]
+impl Serialize for Height {
+    #[inline]
+    fn serialize<S>(&self, s: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        u32::serialize(&self.to_u32(), s)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> Deserialize<'de> for Height {
+    #[inline]
+    fn deserialize<D>(d: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Self::from_u32(u32::deserialize(d)?).map_err(serde::de::Error::custom)
+    }
+}
 
 /// The median timestamp of 11 consecutive blocks, representing "the timestamp" of the
 /// final block for locktime-checking purposes.
@@ -688,11 +727,11 @@ impl MedianTimePast {
     #[inline]
     pub const fn to_u32(self) -> u32 { self.0 }
 
-    /// Returns true if a transaction with this locktime can be included in the next block.
+    /// Returns `true` if a transaction with this locktime can be included in the next block.
     ///
-    /// `self` is the value of the `LockTime` and if `time` is the median time past of the block at
-    /// the chain tip then a transaction with this lock can be broadcast for inclusion in the next
-    /// block.
+    /// `self` is the value of the [`LockTime`] and if `time` is the median time past of the block
+    /// at the chain tip then a transaction with this lock can be broadcast for inclusion in the
+    /// next block.
     #[inline]
     pub fn is_satisfied_by(self, time: Self) -> bool { self < time }
 }
@@ -719,16 +758,39 @@ where
     }
 }
 
-/// Returns true if `n` is a block height i.e., less than 500,000,000.
+#[cfg(feature = "serde")]
+impl Serialize for MedianTimePast {
+    #[inline]
+    fn serialize<S>(&self, s: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        u32::serialize(&self.to_u32(), s)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> Deserialize<'de> for MedianTimePast {
+    #[inline]
+    fn deserialize<D>(d: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Self::from_u32(u32::deserialize(d)?).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Returns `true` if `n` is a block height i.e., less than 500,000,000.
 #[inline]
 pub const fn is_block_height(n: u32) -> bool { n < LOCK_TIME_THRESHOLD }
 
-/// Returns true if `n` is a UNIX timestamp i.e., greater than or equal to 500,000,000.
+/// Returns `true` if `n` is a UNIX timestamp i.e., greater than or equal to 500,000,000.
 #[inline]
 pub const fn is_block_time(n: u32) -> bool { n >= LOCK_TIME_THRESHOLD }
 
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for LockTime {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         let l = u32::arbitrary(u)?;
         Ok(Self::from_consensus(l))
@@ -737,6 +799,7 @@ impl<'a> Arbitrary<'a> for LockTime {
 
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for Height {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         let choice = u.int_in_range(0..=2)?;
         match choice {
@@ -754,6 +817,7 @@ impl<'a> Arbitrary<'a> for Height {
 
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for MedianTimePast {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         let choice = u.int_in_range(0..=2)?;
         match choice {
@@ -879,7 +943,7 @@ mod tests {
 
     #[test]
     fn satisfied_by_time() {
-        let time_before = MedianTimePast::from_u32(1_653_109_200).unwrap(); // "May 21th 2022, 5am UTC.
+        let time_before = MedianTimePast::from_u32(1_653_109_200).unwrap(); // "May 21st 2022, 5am UTC.
         let time = MedianTimePast::from_u32(1_653_195_600).unwrap(); // "May 22nd 2022, 5am UTC.
         let time_after = MedianTimePast::from_u32(1_653_282_000).unwrap(); // "May 23rd 2022, 5am UTC.
 
@@ -1035,14 +1099,14 @@ mod tests {
     fn height_is_satisfied_by() {
         let chain_tip = Height::from_u32(100).unwrap();
 
-        // lock is satisfied if transaction can go in the next block (height <= chain_tip + 1).
-        let locktime = Height::from_u32(100).unwrap();
+        // lock is satisfied if transaction can go in the next block (height < chain_tip + 1).
+        let locktime = Height::from_u32(99).unwrap();
         assert!(locktime.is_satisfied_by(chain_tip));
-        let locktime = Height::from_u32(101).unwrap();
+        let locktime = Height::from_u32(100).unwrap();
         assert!(locktime.is_satisfied_by(chain_tip));
 
         // It is not satisfied if the lock height is after the next block.
-        let locktime = Height::from_u32(102).unwrap();
+        let locktime = Height::from_u32(101).unwrap();
         assert!(!locktime.is_satisfied_by(chain_tip));
     }
 
