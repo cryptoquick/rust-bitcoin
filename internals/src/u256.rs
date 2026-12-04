@@ -27,7 +27,9 @@ impl U256 {
 
     /// Constructs a new `U256` from its big-endian `high` and `low` 128-bit halves.
     #[must_use]
-    pub const fn new(high: u128, low: u128) -> Self { Self(high, low) }
+    pub const fn new(high: u128, low: u128) -> Self {
+        Self(high, low)
+    }
 
     /// Constructs a new `U256` from a big-endian array of `u8`s.
     pub fn from_be_bytes(a: [u8; 32]) -> Self {
@@ -61,19 +63,29 @@ impl U256 {
         out
     }
 
-    fn is_zero(&self) -> bool { self.0 == 0 && self.1 == 0 }
+    fn is_zero(&self) -> bool {
+        self.0 == 0 && self.1 == 0
+    }
 
     /// Returns `true` if `self` is equal to [`U256::MAX`].
-    pub fn is_max(&self) -> bool { self.0 == u128::MAX && self.1 == u128::MAX }
+    pub fn is_max(&self) -> bool {
+        self.0 == u128::MAX && self.1 == u128::MAX
+    }
 
     /// Returns the low 32 bits.
-    pub fn low_u32(&self) -> u32 { self.low_u128() as u32 }
+    pub fn low_u32(&self) -> u32 {
+        self.low_u128() as u32
+    }
 
     /// Returns the low 64 bits.
-    pub fn low_u64(&self) -> u64 { self.low_u128() as u64 }
+    pub fn low_u64(&self) -> u64 {
+        self.low_u128() as u64
+    }
 
     /// Returns the low 128 bits.
-    fn low_u128(&self) -> u128 { self.1 }
+    fn low_u128(&self) -> u128 {
+        self.1
+    }
 
     /// Returns this `U256` as a `u128` saturating to `u128::MAX` if `self` is too big.
     // Mutagen gives false positive because >= and > both return u128::MAX
@@ -399,7 +411,9 @@ impl U256 {
 }
 
 impl<T: Into<u128>> From<T> for U256 {
-    fn from(x: T) -> Self { Self(0, x.into()) }
+    fn from(x: T) -> Self {
+        Self(0, x.into())
+    }
 }
 
 impl Add for U256 {
@@ -435,29 +449,39 @@ impl Mul for U256 {
 impl Div for U256 {
     type Output = Self;
     #[track_caller]
-    fn div(self, rhs: Self) -> Self { self.div_rem(rhs).0 }
+    fn div(self, rhs: Self) -> Self {
+        self.div_rem(rhs).0
+    }
 }
 
 impl Rem for U256 {
     type Output = Self;
     #[track_caller]
-    fn rem(self, rhs: Self) -> Self { self.div_rem(rhs).1 }
+    fn rem(self, rhs: Self) -> Self {
+        self.div_rem(rhs).1
+    }
 }
 
 impl Not for U256 {
     type Output = Self;
 
-    fn not(self) -> Self { Self(!self.0, !self.1) }
+    fn not(self) -> Self {
+        Self(!self.0, !self.1)
+    }
 }
 
 impl Shl<u32> for U256 {
     type Output = Self;
-    fn shl(self, shift: u32) -> Self { self.wrapping_shl(shift) }
+    fn shl(self, shift: u32) -> Self {
+        self.wrapping_shl(shift)
+    }
 }
 
 impl Shr<u32> for U256 {
     type Output = Self;
-    fn shr(self, shift: u32) -> Self { self.wrapping_shr(shift) }
+    fn shr(self, shift: u32) -> Self {
+        self.wrapping_shr(shift)
+    }
 }
 
 impl fmt::Display for U256 {
@@ -471,7 +495,9 @@ impl fmt::Display for U256 {
 }
 
 impl fmt::Debug for U256 {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "{:#x}", self) }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{:#x}", self)
+    }
 }
 
 impl fmt::Binary for U256 {
@@ -532,13 +558,14 @@ macro_rules! impl_hex {
 
                 #[allow(clippy::indexing_slicing)]
                 match $lookup {
-                    lookup =>
+                    lookup => {
                         for byte in self.to_be_bytes() {
                             let upper_idx = ((byte & 0xf0) >> 4) as usize;
                             let lower_idx = (byte & 0xf) as usize;
                             f.write_char(lookup[upper_idx])?;
                             f.write_char(lookup[lower_idx])?;
-                        },
+                        }
+                    }
                 }
                 Ok(())
             }
@@ -565,7 +592,9 @@ impl crate::serde::Serialize for U256 {
 
         impl fmt::Display for DisplayHex {
             #[inline]
-            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "{:x}", self.0) }
+            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                write!(f, "{:x}", self.0)
+            }
         }
 
         if serializer.is_human_readable() {
@@ -692,7 +721,9 @@ pub enum ParseU256Error {
 }
 
 impl From<core::convert::Infallible> for ParseU256Error {
-    fn from(never: core::convert::Infallible) -> Self { match never {} }
+    fn from(never: core::convert::Infallible) -> Self {
+        match never {}
+    }
 }
 
 impl fmt::Display for ParseU256Error {
@@ -700,10 +731,12 @@ impl fmt::Display for ParseU256Error {
         match self {
             Self::Overflow => write!(f, "parsed value exceeded unsigned 256-bit range"),
             Self::Empty => write!(f, "parsed string is empty"),
-            Self::InvalidEncoding(ref e) =>
-                crate::write_err!(f, "parsed number contained non-ascii chars"; e),
-            Self::InvalidDigit(ref e) =>
-                crate::write_err!(f, "parsed number contained invalid digit"; e),
+            Self::InvalidEncoding(ref e) => {
+                crate::write_err!(f, "parsed number contained non-ascii chars"; e)
+            }
+            Self::InvalidDigit(ref e) => {
+                crate::write_err!(f, "parsed number contained invalid digit"; e)
+            }
         }
     }
 }
@@ -811,8 +844,12 @@ mod tests {
             assert_eq!(serde_json::to_string(&uint).unwrap(), json);
             assert_eq!(serde_json::from_str::<U256>(&json).unwrap(), uint);
 
-            let bin_encoded = bincode::serialize(&uint).unwrap();
-            let bin_decoded: U256 = bincode::deserialize(&bin_encoded).unwrap();
+            let bin_encoded =
+                bincode::serde::encode_to_vec(&uint, bincode::config::legacy()).unwrap();
+            let bin_decoded: U256 =
+                bincode::serde::decode_from_slice(&bin_encoded, bincode::config::legacy())
+                    .map(|(v, _)| v)
+                    .unwrap();
             assert_eq!(bin_decoded, uint);
         };
 
@@ -909,13 +946,17 @@ mod tests {
         struct Hex(U256);
 
         impl fmt::Display for Hex {
-            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { CountingHex::fmt(&self.0, f) }
+            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                CountingHex::fmt(&self.0, f)
+            }
         }
 
         struct Sink;
 
         impl fmt::Write for Sink {
-            fn write_str(&mut self, _: &str) -> fmt::Result { Ok(()) }
+            fn write_str(&mut self, _: &str) -> fmt::Result {
+                Ok(())
+            }
         }
 
         write!(Sink, "{}", Hex(U256::MAX)).unwrap();
@@ -1459,17 +1500,23 @@ mod tests {
     #[test]
     #[cfg(debug_assertions)]
     #[should_panic(expected = "overflowed")]
-    fn u256_overflowing_addition_panics() { let _ = U256::MAX + U256::ONE; }
+    fn u256_overflowing_addition_panics() {
+        let _ = U256::MAX + U256::ONE;
+    }
 
     #[test]
     #[cfg(debug_assertions)]
     #[should_panic(expected = "overflowed")]
-    fn u256_overflowing_subtraction_panics() { let _ = U256::ZERO - U256::ONE; }
+    fn u256_overflowing_subtraction_panics() {
+        let _ = U256::ZERO - U256::ONE;
+    }
 
     #[test]
     #[cfg(debug_assertions)]
     #[should_panic(expected = "overflowed")]
-    fn u256_multiplication_by_max_panics() { let _ = U256::MAX * U256::MAX; }
+    fn u256_multiplication_by_max_panics() {
+        let _ = U256::MAX * U256::MAX;
+    }
 
     #[test]
     fn u256_to_f64() {

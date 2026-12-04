@@ -92,6 +92,11 @@ jobs:
         working-directory: ${{ steps.creusot-checkout.outputs.path }}
         run: rustup toolchain install --default
 
+      - name: Override rust-bitcoin workspace toolchain
+        run: |
+          rustup toolchain install nightly-2026-11-07
+          rustup override set nightly-2026-11-07
+
       # The opam switch takes crazy long time to build and updates rarely,
       # so it's best to cache is separately.
       # hashFiles doesn't work outside of GITHUB_WORKSPACE (IDK WTF it is so)

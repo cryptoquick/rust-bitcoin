@@ -121,7 +121,9 @@ pub enum RedeemScriptError {
 #[cfg(feature = "alloc")]
 impl From<Infallible> for RedeemScriptError {
     #[inline]
-    fn from(never: Infallible) -> Self { match never {} }
+    fn from(never: Infallible) -> Self {
+        match never {}
+    }
 }
 
 #[cfg(feature = "alloc")]
@@ -130,8 +132,9 @@ impl fmt::Display for RedeemScriptError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match *self {
             Self::Size(ref e) => write_err!(f, "invalid redeem script"; e),
-            Self::WitnessVersion(v) =>
-                write!(f, "SegWit v{} witness program cannot be P2SH-wrapped", v),
+            Self::WitnessVersion(v) => {
+                write!(f, "SegWit v{} witness program cannot be P2SH-wrapped", v)
+            }
         }
     }
 }
@@ -159,13 +162,17 @@ pub struct RedeemScriptSizeError {
 impl RedeemScriptSizeError {
     /// Returns the invalid redeem script size.
     #[inline]
-    pub fn invalid_size(&self) -> usize { self.size }
+    pub fn invalid_size(&self) -> usize {
+        self.size
+    }
 }
 
 #[cfg(feature = "alloc")]
 impl From<Infallible> for RedeemScriptSizeError {
     #[inline]
-    fn from(never: Infallible) -> Self { match never {} }
+    fn from(never: Infallible) -> Self {
+        match never {}
+    }
 }
 
 #[cfg(feature = "alloc")]

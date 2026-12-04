@@ -14,6 +14,14 @@
 # type name appears at the parent path in any `pub struct`, `pub enum`, or
 # `pub type` line (without the `::error::` segment).
 #
+# cargo-rbmt opens rustdoc JSON named from the package (hyphens to
+# underscores): target/doc/bitcoin_p2mr_units.json,
+# target/doc/bitcoin_p2mr_primitives.json, target/doc/bitcoin_p2mr_pqc.json.
+# Lib names stay bitcoin_units / bitcoin_primitives / bitcoin, so rustdoc
+# writes those JSON files. After rustdoc, copy them to the names rbmt
+# expected. Missing those files is "Error running API check: No such file
+# or directory (os error 2)".
+#
 # Usage: ./contrib/check-error-reexports.sh
 
 set -euo pipefail
@@ -83,13 +91,74 @@ check_required_commands() {
     need_cmd cargo
     need_cmd find
     need_cmd grep
+    need_cmd mktemp
     need_cmd sed
     need_cmd sort
 }
 
+# rustdoc writes lib-name JSON; cargo-rbmt 0.5.5 opens package-name JSON.
+install_p2mr_cargo_wrap() {
+    local wrap="$1"
+    mkdir -p "$wrap"
+    export P2MR_REAL_CARGO
+    P2MR_REAL_CARGO=$(command -v cargo)
+    cat > "$wrap/cargo" << 'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+real="${P2MR_REAL_CARGO:?}"
+"$real" "$@"
+status=$?
+is_rustdoc=0
+for arg in "$@"; do
+    if [ "$arg" = "rustdoc" ]; then
+        is_rustdoc=1
+        break
+    fi
+done
+if [ "$status" -eq 0 ] && [ "$is_rustdoc" -eq 1 ]; then
+    roots=()
+    if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+        roots+=("$CARGO_TARGET_DIR")
+    fi
+    if [ -d "$(pwd)/target" ]; then
+        roots+=("$(pwd)/target")
+    fi
+    if [ -d "$(pwd)/../target" ]; then
+        roots+=("$(pwd)/../target")
+    fi
+    for root in "${roots[@]}"; do
+        doc="$root/doc"
+        [ -d "$doc" ] || continue
+        if [ -f "$doc/bitcoin_units.json" ]; then
+            cp -f "$doc/bitcoin_units.json" "$doc/bitcoin_p2mr_units.json"
+        fi
+        if [ -f "$doc/bitcoin_primitives.json" ]; then
+            cp -f "$doc/bitcoin_primitives.json" "$doc/bitcoin_p2mr_primitives.json"
+        fi
+        if [ -f "$doc/bitcoin.json" ]; then
+            cp -f "$doc/bitcoin.json" "$doc/bitcoin_p2mr_pqc.json"
+        fi
+    done
+fi
+exit $status
+EOF
+    chmod +x "$wrap/cargo"
+}
+
 generate_api_files() {
+    local wrap
+    wrap=$(mktemp -d)
+    install_p2mr_cargo_wrap "$wrap"
+
     say "Generating API files with cargo rbmt api..."
-    cargo rbmt api --snapshot > /dev/null
+    set +e
+    PATH="$wrap:$PATH" cargo rbmt api --snapshot > /dev/null
+    local c=$?
+    set -e
+    rm -rf "$wrap"
+    if [ "$c" -ne 0 ]; then
+        exit "$c"
+    fi
 }
 
 say() {

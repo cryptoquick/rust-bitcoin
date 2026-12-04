@@ -329,8 +329,9 @@ impl ChaCha20 {
         // 4-block groups, before falling back to single-block processing.
         #[cfg(all(target_arch = "aarch64", target_endian = "little", target_feature = "neon"))]
         let remaining_buffer = {
-            let mut chunks = remaining_buffer.chunks_exact_mut(8 * CHACHA_BLOCKSIZE);
-            for chunk in &mut chunks {
+            let (chunks, remaining_buffer) =
+                remaining_buffer.as_chunks_mut::<{ 8 * CHACHA_BLOCKSIZE }>();
+            for chunk in chunks {
                 let (lo, hi) = chunk.split_at_mut(4 * CHACHA_BLOCKSIZE);
                 if let (Ok(chunk_lo), Ok(chunk_hi)) = (
                     <&mut [u8; 4 * CHACHA_BLOCKSIZE]>::try_from(lo),
@@ -346,16 +347,14 @@ impl ChaCha20 {
                     self.block_count += 8;
                 }
             }
-            let remaining_buffer = chunks.into_remainder();
 
-            let mut chunks = remaining_buffer.chunks_exact_mut(4 * CHACHA_BLOCKSIZE);
-            for chunk in &mut chunks {
-                if let Ok(chunk) = <&mut [u8; 4 * CHACHA_BLOCKSIZE]>::try_from(chunk) {
-                    neon::apply_4_blocks(chunk, &self.key, &self.nonce, self.block_count);
-                    self.block_count += 4;
-                }
+            let (chunks, remaining_buffer) =
+                remaining_buffer.as_chunks_mut::<{ 4 * CHACHA_BLOCKSIZE }>();
+            for chunk in chunks {
+                neon::apply_4_blocks(chunk, &self.key, &self.nonce, self.block_count);
+                self.block_count += 4;
             }
-            chunks.into_remainder()
+            remaining_buffer
         };
 
         // On x86, consume as many 8-block groups as possible with AVX2 when it
@@ -364,39 +363,37 @@ impl ChaCha20 {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         let remaining_buffer = {
             let remaining_buffer = if crate::avx2_available() {
-                let mut chunks = remaining_buffer.chunks_exact_mut(8 * CHACHA_BLOCKSIZE);
-                for chunk in &mut chunks {
-                    if let Ok(chunk) = <&mut [u8; 8 * CHACHA_BLOCKSIZE]>::try_from(chunk) {
-                        // SAFETY: `avx2_available` guarantees AVX2 support.
-                        unsafe {
-                            avx2::apply_8_blocks(chunk, &self.key, &self.nonce, self.block_count);
-                        }
-                        self.block_count += 8;
+                let (chunks, remaining_buffer) =
+                    remaining_buffer.as_chunks_mut::<{ 8 * CHACHA_BLOCKSIZE }>();
+                for chunk in chunks {
+                    // SAFETY: `avx2_available` guarantees AVX2 support.
+                    unsafe {
+                        avx2::apply_8_blocks(chunk, &self.key, &self.nonce, self.block_count);
                     }
+                    self.block_count += 8;
                 }
-                chunks.into_remainder()
+                remaining_buffer
             } else {
                 remaining_buffer
             };
 
             #[cfg(target_feature = "sse2")]
             let remaining_buffer = {
-                let mut chunks = remaining_buffer.chunks_exact_mut(4 * CHACHA_BLOCKSIZE);
-                for chunk in &mut chunks {
-                    if let Ok(chunk) = <&mut [u8; 4 * CHACHA_BLOCKSIZE]>::try_from(chunk) {
-                        sse2::apply_4_blocks(chunk, &self.key, &self.nonce, self.block_count);
-                        self.block_count += 4;
-                    }
+                let (chunks, remaining_buffer) =
+                    remaining_buffer.as_chunks_mut::<{ 4 * CHACHA_BLOCKSIZE }>();
+                for chunk in chunks {
+                    sse2::apply_4_blocks(chunk, &self.key, &self.nonce, self.block_count);
+                    self.block_count += 4;
                 }
-                chunks.into_remainder()
+                remaining_buffer
             };
 
             remaining_buffer
         };
 
         // Process full blocks.
-        let mut chunks = remaining_buffer.chunks_exact_mut(CHACHA_BLOCKSIZE);
-        for chunk in &mut chunks {
+        let (chunks, remainder) = remaining_buffer.as_chunks_mut::<CHACHA_BLOCKSIZE>();
+        for chunk in chunks {
             let keystream = self.keystream_at_block(self.block_count);
             for (buffer_byte, keystream_byte) in chunk.iter_mut().zip(keystream.iter()) {
                 *buffer_byte ^= *keystream_byte;
@@ -405,7 +402,6 @@ impl ChaCha20 {
         }
 
         // Handle any remaining bytes as partial block.
-        let remainder = chunks.into_remainder();
         if !remainder.is_empty() {
             let keystream = self.keystream_at_block(self.block_count);
             for (buffer_byte, keystream_byte) in remainder.iter_mut().zip(keystream.iter()) {

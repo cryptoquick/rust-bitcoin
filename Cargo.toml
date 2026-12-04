@@ -11,7 +11,6 @@ rbmt.toolchains.stable = "1.100.1"
 
 # Workspace-level dependency aliases (crate published as bitcoin-p2mr-pqc)
 [workspace.dependencies]
-bitcoin = { package = "bitcoin-p2mr-pqc", path = "bitcoin" }
 # Commented out to avoid messing up with MSRV, it gets uncommented in CI or you can uncomment it before running creusot
 # DO NOT UNCOMMENT OR REMOVE WHEN COMMITTING!
 # creusot-std = { version = "0.14.0-dev", git = "https://github.com/Kixunil/creusot/", rev = "eb8acb3496b1392ee2b9d4ac73dabeb7de7577d2" }

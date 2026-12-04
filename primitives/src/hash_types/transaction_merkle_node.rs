@@ -31,12 +31,16 @@ include!("./generic.rs");
 impl TxMerkleNode {
     /// Converts a [`Txid`] hash to a leaf node of the tree.
     #[inline]
-    pub fn from_leaf(leaf: Txid) -> Self { MerkleNode::from_leaf(leaf) }
+    pub fn from_leaf(leaf: Txid) -> Self {
+        MerkleNode::from_leaf(leaf)
+    }
 
     /// Combines two nodes to get a single node. The final node of a tree is called the "root".
     #[inline]
     #[must_use]
-    pub fn combine(&self, other: &Self) -> Self { MerkleNode::combine(self, other) }
+    pub fn combine(&self, other: &Self) -> Self {
+        MerkleNode::combine(self, other)
+    }
 
     /// Computes the Merkle root from an iterator of leaves.
     ///
@@ -97,7 +101,9 @@ pub struct TxMerkleNodeDecoderError(encoding::UnexpectedEofError);
 
 impl From<Infallible> for TxMerkleNodeDecoderError {
     #[inline]
-    fn from(never: Infallible) -> Self { match never {} }
+    fn from(never: Infallible) -> Self {
+        match never {}
+    }
 }
 
 impl fmt::Display for TxMerkleNodeDecoderError {
@@ -110,7 +116,9 @@ impl fmt::Display for TxMerkleNodeDecoderError {
 #[cfg(feature = "std")]
 impl std::error::Error for TxMerkleNodeDecoderError {
     #[inline]
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
 }
 
 #[cfg(test)]

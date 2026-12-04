@@ -13,13 +13,14 @@
 //  use std::fs::File;
 //  use std::io::Write;
 //  let script = WitnessScriptBuf::from(vec![0u8, 1u8, 2u8]);
-//  let got = serialize(&script).unwrap();
+//  let got = encode_to_vec(&script, legacy()).unwrap();
 //  let mut file = File::create("/tmp/script_bincode").unwrap();
 //  file.write_all(&got).unwrap();
 
 #![cfg(feature = "serde")]
 
-use bincode::serialize;
+use bincode::config::legacy;
+use bincode::serde::encode_to_vec;
 use bitcoin::bip32::{ChildNumber, Xpriv, Xpub};
 use bitcoin::locktime::{absolute, relative};
 use bitcoin::sighash::{EcdsaSighashType, TapSighashType};
@@ -34,7 +35,7 @@ use bitcoin::{
 fn serde_regression_absolute_lock_time_height() {
     let t = absolute::LockTime::from_height(741521).expect("valid height");
 
-    let got = serialize(&t).unwrap();
+    let got = encode_to_vec(&t, legacy()).unwrap();
     let want = include_bytes!("data/serde/absolute_lock_time_blocks_bincode") as &[_];
     assert_eq!(got, want);
 }
@@ -44,7 +45,7 @@ fn serde_regression_absolute_lock_time_time() {
     let seconds: u32 = 1653195600; // May 22nd, 5am UTC.
     let t = absolute::LockTime::from_mtp(seconds).expect("valid time");
 
-    let got = serialize(&t).unwrap();
+    let got = encode_to_vec(&t, legacy()).unwrap();
     let want = include_bytes!("data/serde/absolute_lock_time_seconds_bincode") as &[_];
     assert_eq!(got, want);
 }
@@ -53,7 +54,7 @@ fn serde_regression_absolute_lock_time_time() {
 fn serde_regression_relative_lock_time_height() {
     let t = relative::LockTime::from(relative::NumberOfBlocks::from_count(0xCAFE));
 
-    let got = serialize(&t).unwrap();
+    let got = encode_to_vec(&t, legacy()).unwrap();
     let want = include_bytes!("data/serde/relative_lock_time_blocks_bincode") as &[_];
     assert_eq!(got, want);
 }
@@ -64,7 +65,7 @@ fn serde_regression_relative_lock_time_time() {
         0xFACE_u16,
     ));
 
-    let got = serialize(&t).unwrap();
+    let got = encode_to_vec(&t, legacy()).unwrap();
     let want = include_bytes!("data/serde/relative_lock_time_seconds_bincode") as &[_];
     assert_eq!(got, want);
 }
@@ -73,7 +74,7 @@ fn serde_regression_relative_lock_time_time() {
 fn serde_regression_script() {
     let script = ScriptSigBuf::from(vec![0u8, 1u8, 2u8]);
 
-    let got = serialize(&script).unwrap();
+    let got = encode_to_vec(&script, legacy()).unwrap();
     let want = include_bytes!("data/serde/script_bincode") as &[_];
     assert_eq!(got, want)
 }
@@ -87,7 +88,7 @@ fn serde_regression_out_point() {
         vout: 1,
     };
 
-    let got = serialize(&out_point).unwrap();
+    let got = encode_to_vec(&out_point, legacy()).unwrap();
     let want = include_bytes!("data/serde/out_point_bincode") as &[_];
     assert_eq!(got, want)
 }
@@ -101,7 +102,7 @@ fn serde_regression_witness() {
     let vec = [w0, w1];
     let witness = Witness::from_slice(&vec);
 
-    let got = serialize(&witness).unwrap();
+    let got = encode_to_vec(&witness, legacy()).unwrap();
     let want = include_bytes!("data/serde/witness_bincode") as &[_];
     assert_eq!(got, want)
 }
@@ -112,7 +113,7 @@ fn serde_regression_address() {
     let pk = s.trim().parse::<LegacyPublicKey>().unwrap();
     let addr = Address::p2pkh(pk, AddressParams::MAINNET);
 
-    let got = serialize(&addr).unwrap();
+    let got = encode_to_vec(&addr, legacy()).unwrap();
     let want = include_bytes!("data/serde/address_bincode") as &[_];
     assert_eq!(got, want)
 }
@@ -122,7 +123,7 @@ fn serde_regression_extended_priv_key() {
     let s = include_str!("data/serde/extended_priv_key");
     let key = s.trim().parse::<Xpriv>().unwrap();
 
-    let got = serialize(&key).unwrap();
+    let got = encode_to_vec(&key, legacy()).unwrap();
     let want = include_bytes!("data/serde/extended_priv_key_bincode") as &[_];
     assert_eq!(got, want)
 }
@@ -132,7 +133,7 @@ fn serde_regression_extended_pub_key() {
     let s = include_str!("data/serde/extended_pub_key");
     let key = s.trim().parse::<Xpub>().unwrap();
 
-    let got = serialize(&key).unwrap();
+    let got = encode_to_vec(&key, legacy()).unwrap();
     let want = include_bytes!("data/serde/extended_pub_key_bincode") as &[_];
     assert_eq!(got, want)
 }
@@ -145,7 +146,7 @@ fn serde_regression_ecdsa_sig() {
         sighash_type: EcdsaSighashType::All,
     };
 
-    let got = serialize(&sig).unwrap();
+    let got = encode_to_vec(&sig, legacy()).unwrap();
     let want = include_bytes!("data/serde/ecdsa_sig_bincode") as &[_];
     assert_eq!(got, want)
 }
@@ -154,7 +155,7 @@ fn serde_regression_ecdsa_sig() {
 fn serde_regression_child_number() {
     let num = ChildNumber::from_raw(0xDEADBEEF);
 
-    let got = serialize(&num).unwrap();
+    let got = encode_to_vec(&num, legacy()).unwrap();
     let want = include_bytes!("data/serde/child_number_bincode") as &[_];
     assert_eq!(got, want)
 }
@@ -163,7 +164,7 @@ fn serde_regression_child_number() {
 fn serde_regression_private_key() {
     let sk = WifKey::from_wif("cVt4o7BGAig1UXywgGSmARhxMdzP5qvQsxKkSsc1XEkw3tDTQFpy").unwrap();
 
-    let got = serialize(&sk).unwrap();
+    let got = encode_to_vec(&sk, legacy()).unwrap();
     let want = include_bytes!("data/serde/private_key_bincode") as &[_];
     assert_eq!(got, want)
 }
@@ -173,7 +174,7 @@ fn serde_regression_public_key() {
     let s = include_str!("data/serde/public_key_hex");
     let pk = s.trim().parse::<LegacyPublicKey>().unwrap();
 
-    let got = serialize(&pk).unwrap();
+    let got = encode_to_vec(&pk, legacy()).unwrap();
     let want = include_bytes!("data/serde/public_key_bincode") as &[_];
     assert_eq!(got, want)
 }
@@ -186,7 +187,7 @@ fn serde_regression_taproot_sig() {
         sighash_type: TapSighashType::All,
     };
 
-    let got = serialize(&sig).unwrap();
+    let got = encode_to_vec(&sig, legacy()).unwrap();
     let want = include_bytes!("data/serde/taproot_sig_bincode") as &[_];
     assert_eq!(got, want)
 }
@@ -200,7 +201,7 @@ fn serde_regression_taptree() {
     builder = builder.add_leaf(1, script).unwrap();
     let tree = TapTree::try_from(builder).unwrap();
 
-    let got = serialize(&tree).unwrap();
+    let got = encode_to_vec(&tree, legacy()).unwrap();
     let want = include_bytes!("data/serde/taptree_bincode") as &[_];
     assert_eq!(got, want)
 }

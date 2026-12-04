@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: CC0-1.0
 
-use internals::rust_version;
-
 // Defined in `REPO_DIR/include/newtype.rs`.
 crate::transparent_newtype! {
     /// A bridging wrapper providing the I/O traits for types that already implement `std` I/O traits.
@@ -351,12 +349,8 @@ impl_our! {
     impl Read for std::io::Stdin
 }
 
-rust_version! {
-    if >= 1.78 {
-        impl_our! {
-            impl Read for &'_ std::io::Stdin
-        }
-    }
+impl_our! {
+    impl Read for &'_ std::io::Stdin
 }
 
 impl_our! {
@@ -452,16 +446,12 @@ impl_our! {
     impl Write for &'_ std::process::ChildStdin
 }
 
-rust_version! {
-    if >= 1.75 {
-        impl_our! {
-            impl Read for std::collections::VecDeque<u8>
-        }
+impl_our! {
+    impl Read for std::collections::VecDeque<u8>
+}
 
-        impl_our! {
-            impl BufRead for std::collections::VecDeque<u8>
-        }
-    }
+impl_our! {
+    impl BufRead for std::collections::VecDeque<u8>
 }
 
 impl_our! {

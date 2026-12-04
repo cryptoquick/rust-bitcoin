@@ -29,7 +29,9 @@ mod safety_boundary {
     impl<T: Copy, const CAP: usize> ArrayVec<T, CAP> {
         /// Constructs an empty `ArrayVec`.
         #[must_use]
-        pub const fn new() -> Self { Self { len: 0, data: [MaybeUninit::uninit(); CAP] } }
+        pub const fn new() -> Self {
+            Self { len: 0, data: [MaybeUninit::uninit(); CAP] }
+        }
 
         /// Constructs a new `ArrayVec` initialized with the contents of `slice`.
         ///
@@ -119,12 +121,16 @@ mod safety_boundary {
         #[cfg(creusot)]
         #[logic(inline)]
         #[ensures(inv(self) ==> result.len() == CAP@)]
-        pub fn buf_view(self) -> Seq<MaybeUninit<T>> { self.data.view() }
+        pub fn buf_view(self) -> Seq<MaybeUninit<T>> {
+            self.data.view()
+        }
 
         #[cfg(creusot)]
         #[logic]
         #[ensures(inv(self) ==> result <= CAP@)]
-        pub fn len_view(self) -> Int { self.len.view() }
+        pub fn len_view(self) -> Int {
+            self.len.view()
+        }
     }
 
     #[cfg(creusot)]
@@ -307,7 +313,9 @@ impl<T: Copy, const CAP: usize> ArrayVec<T, CAP> {
 }
 
 impl<T: Copy, const CAP: usize> Default for ArrayVec<T, CAP> {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Clones the value *faster* than using `Copy`.
@@ -318,7 +326,9 @@ impl<T: Copy, const CAP: usize> Default for ArrayVec<T, CAP> {
 #[allow(clippy::expl_impl_clone_on_copy)]
 impl<T: Copy, const CAP: usize> Clone for ArrayVec<T, CAP> {
     #[cfg_attr(creusot, ensures(result@ == self@))]
-    fn clone(&self) -> Self { Self::from_slice(self) }
+    fn clone(&self) -> Self {
+        Self::from_slice(self)
+    }
 }
 
 impl<T: Copy, const CAP: usize> core::ops::Deref for ArrayVec<T, CAP> {
@@ -328,7 +338,9 @@ impl<T: Copy, const CAP: usize> core::ops::Deref for ArrayVec<T, CAP> {
     #[cfg_attr(creusot, ensures(self@ == result@))]
     #[cfg_attr(creusot, ensures(result@.len() == self.len_view()))]
     #[cfg_attr(creusot, ensures(forall<i> i >= 0 && i < self.len_view() ==> self.buf_view()[i]@ == Some((*result)@[i])))]
-    fn deref(&self) -> &Self::Target { self.as_slice() }
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
 }
 
 impl<T: Copy, const CAP: usize> core::ops::DerefMut for ArrayVec<T, CAP> {
@@ -340,7 +352,9 @@ impl<T: Copy, const CAP: usize> core::ops::DerefMut for ArrayVec<T, CAP> {
     #[cfg_attr(creusot, ensures((^self)@ == (^result)@))]
     #[cfg_attr(creusot, ensures(forall<i> i >= 0 && i < self.len_view() ==> (*self).buf_view()[i]@ == Some((*result)@[i]) && (^self).buf_view()[i]@ == Some((^result)@[i])))]
     #[cfg_attr(creusot, ensures(forall<i> i >= self@.len() && i < CAP@ ==> (^self).buf_view()[i] == (*self).buf_view()[i]))]
-    fn deref_mut(&mut self) -> &mut Self::Target { self.as_mut_slice() }
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.as_mut_slice()
+    }
 }
 
 macro_rules! with_deep_model {
@@ -419,12 +433,16 @@ impl<T: Copy + PartialOrd, const CAP1: usize, const CAP2: usize> PartialOrd<Arra
 
 impl<T: Copy + fmt::Debug, const CAP: usize> fmt::Debug for ArrayVec<T, CAP> {
     #[cfg_attr(creusot, requires(false))]
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::Debug::fmt(&**self, f) }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        fmt::Debug::fmt(&**self, f)
+    }
 }
 
 impl<T: Copy + core::hash::Hash, const CAP: usize> core::hash::Hash for ArrayVec<T, CAP> {
     #[cfg_attr(creusot, requires(false))]
-    fn hash<H: core::hash::Hasher>(&self, state: &mut H) { core::hash::Hash::hash(&**self, state); }
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        core::hash::Hash::hash(&**self, state);
+    }
 }
 
 /// Error types for `ArrayVec`.
@@ -463,7 +481,9 @@ pub mod error {
         type DeepModelTy = Self;
 
         #[logic]
-        fn deep_model(self) -> Self::DeepModelTy { self }
+        fn deep_model(self) -> Self::DeepModelTy {
+            self
+        }
     }
 }
 
@@ -571,8 +591,12 @@ mod tests {
             serde_json::from_str(&json).expect("serde_json failed to decode");
         assert_eq!(got, want);
 
-        let bin = bincode::serialize(&want).expect("bincode failed to encode");
-        let got: ArrayVec<u8, 8> = bincode::deserialize(&bin).expect("bincode failed to decode");
+        let bin = bincode::serde::encode_to_vec(&want, bincode::config::legacy())
+            .expect("bincode failed to encode");
+        let got: ArrayVec<u8, 8> =
+            bincode::serde::decode_from_slice(&bin, bincode::config::legacy())
+                .map(|(v, _)| v)
+                .expect("bincode failed to decode");
         assert_eq!(got, want);
     }
 
@@ -587,8 +611,12 @@ mod tests {
             serde_json::from_str(&json).expect("serde_json failed to decode");
         assert_eq!(got, want);
 
-        let bin = bincode::serialize(&want).expect("bincode failed to encode");
-        let got: ArrayVec<u32, 4> = bincode::deserialize(&bin).expect("bincode failed to decode");
+        let bin = bincode::serde::encode_to_vec(&want, bincode::config::legacy())
+            .expect("bincode failed to encode");
+        let got: ArrayVec<u32, 4> =
+            bincode::serde::decode_from_slice(&bin, bincode::config::legacy())
+                .map(|(v, _)| v)
+                .expect("bincode failed to decode");
         assert_eq!(got, want);
     }
 
@@ -620,8 +648,10 @@ mod tests {
         // Exercises the size_hint > CAP fast-reject path; bincode prefixes the
         // sequence with a length, which becomes the sze_hint on deserialize.
         let slice: &[u8] = &[1, 2, 3];
-        let bin = bincode::serialize(slice).expect("bincode failed to encode");
-        let res: Result<ArrayVec<u8, 2>, _> = bincode::deserialize(&bin);
+        let bin = bincode::serde::encode_to_vec(slice, bincode::config::legacy())
+            .expect("bincode failed to encode");
+        let res: Result<ArrayVec<u8, 2>, _> =
+            bincode::serde::decode_from_slice(&bin, bincode::config::legacy()).map(|(v, _)| v);
         assert!(res.is_err(), "expected an error for over-capacity input");
     }
 
@@ -639,8 +669,10 @@ mod tests {
         assert_eq!(av_json, slice_json);
 
         // Bincode.
-        let av_bin = bincode::serialize(&want).expect("bincode failed to encode");
-        let slice_bin = bincode::serialize(slice).expect("bincode failed to encode");
+        let av_bin = bincode::serde::encode_to_vec(&want, bincode::config::legacy())
+            .expect("bincode failed to encode");
+        let slice_bin = bincode::serde::encode_to_vec(slice, bincode::config::legacy())
+            .expect("bincode failed to encode");
         assert_eq!(av_bin, slice_bin);
 
         // Deserialize the slice-encoded bytes into ArrayVec.
@@ -649,7 +681,9 @@ mod tests {
         assert_eq!(got, want);
 
         let got: ArrayVec<u8, 8> =
-            bincode::deserialize(&slice_bin).expect("bincode failed to decode");
+            bincode::serde::decode_from_slice(&slice_bin, bincode::config::legacy())
+                .map(|(v, _)| v)
+                .expect("bincode failed to decode");
         assert_eq!(got, want);
     }
 }

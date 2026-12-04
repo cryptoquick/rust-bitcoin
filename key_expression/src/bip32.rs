@@ -2717,8 +2717,11 @@ mod tests {
             let decoded = serde_json::from_value(encoded).expect("serde_json failed to decode");
             assert_eq!($var, decoded);
 
-            let encoded = bincode::serialize(&$var).expect("bincode failed to encode");
-            let decoded = bincode::deserialize(&encoded).expect("bincode failed to decode");
+            let encoded = bincode::serde::encode_to_vec(&$var, bincode::config::legacy())
+                .expect("bincode failed to encode");
+            let (decoded, _) =
+                bincode::serde::decode_from_slice(&encoded, bincode::config::legacy())
+                    .expect("bincode failed to decode");
             assert_eq!($var, decoded);
         })
     );
@@ -2756,10 +2759,17 @@ mod tests {
             assert_eq!(tuple_json, origin_json);
             assert_eq!(serde_json::from_str::<KeyOrigin>(&tuple_json).unwrap(), origin);
 
-            let tuple_bytes = bincode::serialize(&tuple).unwrap();
-            let origin_bytes = bincode::serialize(&origin).unwrap();
+            let tuple_bytes =
+                bincode::serde::encode_to_vec(&tuple, bincode::config::legacy()).unwrap();
+            let origin_bytes =
+                bincode::serde::encode_to_vec(&origin, bincode::config::legacy()).unwrap();
             assert_eq!(tuple_bytes, origin_bytes);
-            assert_eq!(bincode::deserialize::<KeyOrigin>(&tuple_bytes).unwrap(), origin);
+            let (decoded, _) = bincode::serde::decode_from_slice::<KeyOrigin, _>(
+                &tuple_bytes,
+                bincode::config::legacy(),
+            )
+            .unwrap();
+            assert_eq!(decoded, origin);
         }
     }
 

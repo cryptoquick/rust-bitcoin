@@ -29,7 +29,7 @@ serde = { version = "1.0.195", default-features = false, optional = true }
 
 [dev-dependencies]
 serde_json = { version = "1.0.68" }
-bincode = { version = "3.0.0" }
+bincode = { version = "2.0.1", features = ["serde"] }
 
 [package.metadata.docs.rs]
 all-features = true

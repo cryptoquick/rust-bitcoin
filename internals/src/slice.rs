@@ -85,7 +85,9 @@ impl<T> SliceExt for [T] {
 
     #[cfg(creusot)]
     #[logic(open, inline)]
-    fn view2(self) -> Seq<Self::Item> { <Self as View>::view(self) }
+    fn view2(self) -> Seq<Self::Item> {
+        <Self as View>::view(self)
+    }
 
     // Sadly, creusot doesn't support pointer casts yet, so we can't prove this
     #[cfg_attr(creusot, trusted)]
@@ -104,7 +106,10 @@ impl<T> SliceExt for [T] {
         // arrays of T have same alignment as T
         // the resulting slice points within the obtained slice as was computed above
         let left = unsafe {
-            core::slice::from_raw_parts(left.as_ptr().cast::<[Self::Item; N]>(), chunks_count)
+            core::slice::from_raw_parts(
+                core::ptr::from_ref(left).cast::<[Self::Item; N]>(),
+                chunks_count,
+            )
         };
         (left, right)
     }
@@ -129,7 +134,7 @@ impl<T> SliceExt for [T] {
         // the resulting slice points within the obtained slice as was computed above
         let left = unsafe {
             core::slice::from_raw_parts_mut(
-                left.as_mut_ptr().cast::<[Self::Item; N]>(),
+                core::ptr::from_mut(left).cast::<[Self::Item; N]>(),
                 chunks_count,
             )
         };

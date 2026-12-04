@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 #
 # Script for generating a Rust test file that verifies all bitcoin_primitives
-# items are re-exported in the `bitcoin` crate.
+# items are re-exported in the `bitcoin` crate (package bitcoin-p2mr-pqc).
 #
-# The script generates the primitives and units API files with `cargo rbmt api`
-# and parses them to produce use statements that will fail to compile if any
-# re-exports are missing.
+# The script generates the bitcoin-p2mr-primitives and bitcoin-p2mr-units API
+# files with `cargo rbmt api` and parses them to produce use statements that
+# will fail to compile if any re-exports are missing.
+#
+# cargo-rbmt -p takes the package names. Snapshots still land under the
+# package directories primitives/api/ and units/api/. rustdoc JSON is named
+# from the lib; rbmt opens bitcoin_p2mr_primitives.json and
+# bitcoin_p2mr_units.json.
 
 set -euo pipefail
 
-api_crates=("primitives" "units")
+api_crates=("bitcoin-p2mr-primitives" "bitcoin-p2mr-units")
 api_file="./primitives/api/all-features.txt"
 units_api_file="./units/api/all-features.txt"
 output_file="./bitcoin/tests/check-re-exports.rs"
@@ -22,11 +27,13 @@ Usage:
 
 DESCRIPTION
   Generates a Rust test file that verifies all public types and modules from
-  bitcoin_primitives are re-exported in the bitcoin crate;
+  bitcoin_primitives are re-exported in the bitcoin crate (package
+  bitcoin-p2mr-pqc);
 
-  The script runs 'cargo rbmt api --snapshot' for the primitives and units
-  crates and parses the resulting API files, creating use statements for every
-  'pub enum', 'pub struct', and 'pub mod' declaration.
+  The script runs 'cargo rbmt api --snapshot' for packages
+  bitcoin-p2mr-primitives and bitcoin-p2mr-units and parses the resulting API
+  files, creating use statements for every 'pub enum', 'pub struct', and
+  'pub mod' declaration.
 
   Output file: bitcoin/tests/check-re-exports.rs
 EOF
@@ -187,15 +194,75 @@ check_required_commands() {
     need_cmd mktemp
 }
 
+# rustdoc writes lib-name JSON; cargo-rbmt 0.5.5 opens package-name JSON.
+install_p2mr_cargo_wrap() {
+    local wrap="$1"
+    mkdir -p "$wrap"
+    export P2MR_REAL_CARGO
+    P2MR_REAL_CARGO=$(command -v cargo)
+    cat > "$wrap/cargo" << 'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+real="${P2MR_REAL_CARGO:?}"
+"$real" "$@"
+status=$?
+is_rustdoc=0
+for arg in "$@"; do
+    if [ "$arg" = "rustdoc" ]; then
+        is_rustdoc=1
+        break
+    fi
+done
+if [ "$status" -eq 0 ] && [ "$is_rustdoc" -eq 1 ]; then
+    roots=()
+    if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+        roots+=("$CARGO_TARGET_DIR")
+    fi
+    if [ -d "$(pwd)/target" ]; then
+        roots+=("$(pwd)/target")
+    fi
+    if [ -d "$(pwd)/../target" ]; then
+        roots+=("$(pwd)/../target")
+    fi
+    for root in "${roots[@]}"; do
+        doc="$root/doc"
+        [ -d "$doc" ] || continue
+        if [ -f "$doc/bitcoin_units.json" ]; then
+            cp -f "$doc/bitcoin_units.json" "$doc/bitcoin_p2mr_units.json"
+        fi
+        if [ -f "$doc/bitcoin_primitives.json" ]; then
+            cp -f "$doc/bitcoin_primitives.json" "$doc/bitcoin_p2mr_primitives.json"
+        fi
+        if [ -f "$doc/bitcoin.json" ]; then
+            cp -f "$doc/bitcoin.json" "$doc/bitcoin_p2mr_pqc.json"
+        fi
+    done
+fi
+exit $status
+EOF
+    chmod +x "$wrap/cargo"
+}
+
 generate_api_files() {
     local args=()
     local crate
+    local wrap
     for crate in "${api_crates[@]}"; do
         args+=(-p "$crate")
     done
 
+    wrap=$(mktemp -d)
+    install_p2mr_cargo_wrap "$wrap"
+
     say "Generating API files with cargo rbmt api..."
-    cargo rbmt api --snapshot "${args[@]}" > /dev/null
+    set +e
+    PATH="$wrap:$PATH" cargo rbmt api --snapshot "${args[@]}" > /dev/null
+    local c=$?
+    set -e
+    rm -rf "$wrap"
+    if [ "$c" -ne 0 ]; then
+        exit "$c"
+    fi
 }
 
 say() {

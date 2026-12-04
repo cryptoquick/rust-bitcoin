@@ -10,7 +10,7 @@ version = "0.1.0"
 members = ["."]
 
 [workspace.metadata.rbmt.toolchains]
-nightly = "nightly-2026-07-02"
+nightly = "nightly-2026-11-07"
 
 [features]
 alloc = ["cortex-m", "embedded-alloc", "bitcoin_hashes/alloc"]

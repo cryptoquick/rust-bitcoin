@@ -5,7 +5,6 @@
 #![cfg(feature = "alloc")]
 #![cfg(feature = "serde")]
 
-use bincode::serialize;
 use bitcoin_units::absolute::{Height, LockTime as AbsoluteLockTime, MedianTimePast};
 use bitcoin_units::relative::{LockTime as RelativeLockTime, NumberOf512Seconds, NumberOfBlocks};
 use bitcoin_units::{
@@ -104,16 +103,20 @@ impl Serde {
 #[test]
 fn serde_regression() {
     let t = Serde::new();
-    let got = serialize(&t).unwrap();
+    let got = bincode::serde::encode_to_vec(&t, bincode::config::legacy()).unwrap();
     let want = include_bytes!("data/serde_bincode");
     assert_eq!(got, want);
 }
 
 #[track_caller]
-fn sat(sat: u64) -> Amount { Amount::from_sat(sat).unwrap() }
+fn sat(sat: u64) -> Amount {
+    Amount::from_sat(sat).unwrap()
+}
 
 #[track_caller]
-fn ssat(ssat: i64) -> SignedAmount { SignedAmount::from_sat(ssat).unwrap() }
+fn ssat(ssat: i64) -> SignedAmount {
+    SignedAmount::from_sat(ssat).unwrap()
+}
 
 #[test]
 fn serde_amount_as_sat_varint_round_trip() {
@@ -121,19 +124,19 @@ fn serde_amount_as_sat_varint_round_trip() {
     // the value and ignore the deserialize hint.
     // Varint bincode bytes do not say if a number is signed, so the
     // deserialize hint decides how they get decoded.
-    use bincode::Options as _;
-
     #[derive(Serialize, Deserialize, PartialEq, Debug)]
     struct T {
         #[serde(with = "crate::amount::serde::as_sat")]
         pub amt: Amount,
     }
 
-    let opts = || bincode::DefaultOptions::new().with_varint_encoding();
+    // bincode 1 DefaultOptions is varint; legacy() is fixint like bincode::serialize.
+    let config = bincode::config::legacy().with_variable_int_encoding();
     for amt in [Amount::ZERO, Amount::ONE_SAT, Amount::MAX] {
         let t = T { amt };
-        let bytes = opts().serialize(&t).unwrap();
-        assert_eq!(opts().deserialize::<T>(&bytes).unwrap(), t);
+        let bytes = bincode::serde::encode_to_vec(&t, config).unwrap();
+        let (decoded, _) = bincode::serde::decode_from_slice::<T, _>(&bytes, config).unwrap();
+        assert_eq!(decoded, t);
     }
 }
 
@@ -363,8 +366,9 @@ fn serde_amount_as_btc_opt() {
         let w: T = serde_json::from_str(&v).unwrap();
         assert_eq!(w, *s);
 
-        let bytes = bincode::serialize(s).unwrap();
-        let round_trip: T = bincode::deserialize(&bytes).unwrap();
+        let bytes = bincode::serde::encode_to_vec(s, bincode::config::legacy()).unwrap();
+        let (round_trip, _): (T, usize) =
+            bincode::serde::decode_from_slice(&bytes, bincode::config::legacy()).unwrap();
         assert_eq!(round_trip, *s);
     }
 
@@ -445,8 +449,9 @@ fn serde_amount_as_str_opt() {
         let w: T = serde_json::from_str(&v).unwrap();
         assert_eq!(w, *s);
 
-        let bytes = bincode::serialize(s).unwrap();
-        let round_trip: T = bincode::deserialize(&bytes).unwrap();
+        let bytes = bincode::serde::encode_to_vec(s, bincode::config::legacy()).unwrap();
+        let (round_trip, _): (T, usize) =
+            bincode::serde::decode_from_slice(&bytes, bincode::config::legacy()).unwrap();
         assert_eq!(round_trip, *s);
     }
 
@@ -466,10 +471,14 @@ fn serde_amount_as_str_opt() {
 }
 
 #[track_caller]
-fn fee_rate_vb(vb: u32) -> FeeRate { FeeRate::from_sat_per_vb_u32(vb) }
+fn fee_rate_vb(vb: u32) -> FeeRate {
+    FeeRate::from_sat_per_vb_u32(vb)
+}
 
 #[track_caller]
-fn fee_rate_kwu(vb: u32) -> FeeRate { FeeRate::from_sat_per_kwu_u32(vb) }
+fn fee_rate_kwu(vb: u32) -> FeeRate {
+    FeeRate::from_sat_per_kwu_u32(vb)
+}
 
 #[test]
 #[cfg(feature = "serde")]
@@ -900,7 +909,7 @@ fn le_bytes() -> [u8; 32] {
 fn serde_regression_work() {
     let work = Work::from_le_bytes(le_bytes());
 
-    let got = serialize(&work).unwrap();
+    let got = bincode::serde::encode_to_vec(&work, bincode::config::legacy()).unwrap();
     let want = include_bytes!("data/u256_bincode") as &[_];
     assert_eq!(got, want);
 }
@@ -909,7 +918,7 @@ fn serde_regression_work() {
 fn serde_regression_target() {
     let target = Target::from_le_bytes(le_bytes());
 
-    let got = serialize(&target).unwrap();
+    let got = bincode::serde::encode_to_vec(&target, bincode::config::legacy()).unwrap();
     let want = include_bytes!("data/u256_bincode") as &[_];
     assert_eq!(got, want);
 }
@@ -928,7 +937,9 @@ fn vec_deserializers_do_not_trust_size_hint() {
         ) -> Result<Option<T::Value>, Error> {
             Ok(None)
         }
-        fn size_hint(&self) -> Option<usize> { Some(usize::MAX) }
+        fn size_hint(&self) -> Option<usize> {
+            Some(usize::MAX)
+        }
     }
 
     macro_rules! check_vec_alloc_succeeds {
