@@ -1134,106 +1134,60 @@ impl NetworkMessageDecoder {
     }
 }
 
+fn map_push<E>(
+    result: Result<encoding::DecoderStatus, E>,
+    inner: impl FnOnce(E) -> NetworkMessageDecoderErrorInner,
+) -> Result<encoding::DecoderStatus, NetworkMessageDecoderError> {
+    result.map_err(|e| NetworkMessageDecoderError(inner(e)))
+}
+
+fn map_end<T, E>(
+    result: Result<T, E>,
+    ctor: impl FnOnce(T) -> NetworkMessage,
+    inner: impl FnOnce(E) -> NetworkMessageDecoderErrorInner,
+) -> Result<NetworkMessage, NetworkMessageDecoderError> {
+    result.map(ctor).map_err(|e| NetworkMessageDecoderError(inner(e)))
+}
+
 impl encoding::Decoder for NetworkMessageDecoder {
     type Output = NetworkMessage;
     type Error = NetworkMessageDecoderError;
 
     #[inline]
     fn push_bytes(&mut self, bytes: &mut &[u8]) -> Result<encoding::DecoderStatus, Self::Error> {
+        use NetworkMessageDecoderErrorInner as Inner;
         match self {
-            Self::Version(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Version(e))
-            }),
-            Self::Addr(d) => d
-                .push_bytes(bytes)
-                .map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Addr(e))),
-            Self::Inv(d) => d
-                .push_bytes(bytes)
-                .map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Inv(e))),
-            Self::GetData(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetData(e))
-            }),
-            Self::NotFound(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::NotFound(e))
-            }),
-            Self::GetBlocks(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetBlocks(e))
-            }),
-            Self::GetHeaders(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetHeaders(e))
-            }),
-            Self::Tx(d) => d
-                .push_bytes(bytes)
-                .map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Tx(e))),
-            Self::Block(d) => d
-                .push_bytes(bytes)
-                .map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Block(e))),
-            Self::Headers(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Headers(e))
-            }),
-            Self::Ping(d) => d
-                .push_bytes(bytes)
-                .map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Ping(e))),
-            Self::Pong(d) => d
-                .push_bytes(bytes)
-                .map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Pong(e))),
-            Self::MerkleBlock(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::MerkleBlock(e))
-            }),
-            Self::FilterLoad(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::FilterLoad(e))
-            }),
-            Self::FilterAdd(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::FilterAdd(e))
-            }),
-            Self::GetCFilters(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetCFilters(e))
-            }),
-            Self::CFilter(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CFilter(e))
-            }),
-            Self::GetCFHeaders(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetCFHeaders(e))
-            }),
-            Self::CFHeaders(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CFHeaders(e))
-            }),
-            Self::GetCFCheckpt(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetCFCheckpt(e))
-            }),
-            Self::CFCheckpt(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CFCheckpt(e))
-            }),
-            Self::SendCmpct(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::SendCmpct(e))
-            }),
-            Self::CmpctBlock(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CmpctBlock(e))
-            }),
-            Self::GetBlockTxn(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetBlockTxn(e))
-            }),
-            Self::BlockTxn(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::BlockTxn(e))
-            }),
-            Self::Alert(d) => d
-                .push_bytes(bytes)
-                .map_err(|e| NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Alert(e))),
-            Self::Reject(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Reject(e))
-            }),
-            Self::FeeFilter(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::FeeFilter(e))
-            }),
-            Self::AddrV2(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::AddrV2(e))
-            }),
-            Self::SendTxRcnCl(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::SendTxRcnCl(e))
-            }),
-            Self::Feature(d) => d.push_bytes(bytes).map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Feature(e))
-            }),
+            Self::Version(d) => map_push(d.push_bytes(bytes), Inner::Version),
+            Self::Addr(d) => map_push(d.push_bytes(bytes), Inner::Addr),
+            Self::Inv(d) => map_push(d.push_bytes(bytes), Inner::Inv),
+            Self::GetData(d) => map_push(d.push_bytes(bytes), Inner::GetData),
+            Self::NotFound(d) => map_push(d.push_bytes(bytes), Inner::NotFound),
+            Self::GetBlocks(d) => map_push(d.push_bytes(bytes), Inner::GetBlocks),
+            Self::GetHeaders(d) => map_push(d.push_bytes(bytes), Inner::GetHeaders),
+            Self::Tx(d) => map_push(d.push_bytes(bytes), Inner::Tx),
+            Self::Block(d) => map_push(d.push_bytes(bytes), Inner::Block),
+            Self::Headers(d) => map_push(d.push_bytes(bytes), Inner::Headers),
+            Self::Ping(d) => map_push(d.push_bytes(bytes), Inner::Ping),
+            Self::Pong(d) => map_push(d.push_bytes(bytes), Inner::Pong),
+            Self::MerkleBlock(d) => map_push(d.push_bytes(bytes), Inner::MerkleBlock),
+            Self::FilterLoad(d) => map_push(d.push_bytes(bytes), Inner::FilterLoad),
+            Self::FilterAdd(d) => map_push(d.push_bytes(bytes), Inner::FilterAdd),
+            Self::GetCFilters(d) => map_push(d.push_bytes(bytes), Inner::GetCFilters),
+            Self::CFilter(d) => map_push(d.push_bytes(bytes), Inner::CFilter),
+            Self::GetCFHeaders(d) => map_push(d.push_bytes(bytes), Inner::GetCFHeaders),
+            Self::CFHeaders(d) => map_push(d.push_bytes(bytes), Inner::CFHeaders),
+            Self::GetCFCheckpt(d) => map_push(d.push_bytes(bytes), Inner::GetCFCheckpt),
+            Self::CFCheckpt(d) => map_push(d.push_bytes(bytes), Inner::CFCheckpt),
+            Self::SendCmpct(d) => map_push(d.push_bytes(bytes), Inner::SendCmpct),
+            Self::CmpctBlock(d) => map_push(d.push_bytes(bytes), Inner::CmpctBlock),
+            Self::GetBlockTxn(d) => map_push(d.push_bytes(bytes), Inner::GetBlockTxn),
+            Self::BlockTxn(d) => map_push(d.push_bytes(bytes), Inner::BlockTxn),
+            Self::Alert(d) => map_push(d.push_bytes(bytes), Inner::Alert),
+            Self::Reject(d) => map_push(d.push_bytes(bytes), Inner::Reject),
+            Self::FeeFilter(d) => map_push(d.push_bytes(bytes), Inner::FeeFilter),
+            Self::AddrV2(d) => map_push(d.push_bytes(bytes), Inner::AddrV2),
+            Self::SendTxRcnCl(d) => map_push(d.push_bytes(bytes), Inner::SendTxRcnCl),
+            Self::Feature(d) => map_push(d.push_bytes(bytes), Inner::Feature),
             Self::Verack
             | Self::SendHeaders
             | Self::MemPool
@@ -1258,100 +1212,40 @@ impl encoding::Decoder for NetworkMessageDecoder {
 
     #[inline]
     fn end(self) -> Result<Self::Output, Self::Error> {
+        use NetworkMessage as Msg;
+        use NetworkMessageDecoderErrorInner as Inner;
         match self {
-            Self::Version(d) => Ok(NetworkMessage::Version(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Version(e))
-            })?)),
-            Self::Addr(d) => Ok(NetworkMessage::Addr(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Addr(e))
-            })?)),
-            Self::Inv(d) => Ok(NetworkMessage::Inv(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Inv(e))
-            })?)),
-            Self::GetData(d) => Ok(NetworkMessage::GetData(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetData(e))
-            })?)),
-            Self::NotFound(d) => Ok(NetworkMessage::NotFound(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::NotFound(e))
-            })?)),
-            Self::GetBlocks(d) => Ok(NetworkMessage::GetBlocks(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetBlocks(e))
-            })?)),
-            Self::GetHeaders(d) => Ok(NetworkMessage::GetHeaders(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetHeaders(e))
-            })?)),
-            Self::Tx(d) => Ok(NetworkMessage::Tx(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Tx(e))
-            })?)),
-            Self::Block(d) => Ok(NetworkMessage::Block(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Block(e))
-            })?)),
-            Self::Headers(d) => Ok(NetworkMessage::Headers(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Headers(e))
-            })?)),
-            Self::Ping(d) => Ok(NetworkMessage::Ping(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Ping(e))
-            })?)),
-            Self::Pong(d) => Ok(NetworkMessage::Pong(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Pong(e))
-            })?)),
-            Self::MerkleBlock(d) => Ok(NetworkMessage::MerkleBlock(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::MerkleBlock(e))
-            })?)),
-            Self::FilterLoad(d) => Ok(NetworkMessage::FilterLoad(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::FilterLoad(e))
-            })?)),
-            Self::FilterAdd(d) => Ok(NetworkMessage::FilterAdd(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::FilterAdd(e))
-            })?)),
-            Self::GetCFilters(d) => Ok(NetworkMessage::GetCFilters(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetCFilters(e))
-            })?)),
-            Self::CFilter(d) => Ok(NetworkMessage::CFilter(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CFilter(e))
-            })?)),
-            Self::GetCFHeaders(d) => Ok(NetworkMessage::GetCFHeaders(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetCFHeaders(e))
-            })?)),
-            Self::CFHeaders(d) => Ok(NetworkMessage::CFHeaders(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CFHeaders(e))
-            })?)),
-            Self::GetCFCheckpt(d) => Ok(NetworkMessage::GetCFCheckpt(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetCFCheckpt(e))
-            })?)),
-            Self::CFCheckpt(d) => Ok(NetworkMessage::CFCheckpt(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CFCheckpt(e))
-            })?)),
-            Self::SendCmpct(d) => Ok(NetworkMessage::SendCmpct(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::SendCmpct(e))
-            })?)),
-            Self::CmpctBlock(d) => Ok(NetworkMessage::CmpctBlock(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::CmpctBlock(e))
-            })?)),
-            Self::GetBlockTxn(d) => Ok(NetworkMessage::GetBlockTxn(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::GetBlockTxn(e))
-            })?)),
-            Self::BlockTxn(d) => Ok(NetworkMessage::BlockTxn(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::BlockTxn(e))
-            })?)),
-            Self::Alert(d) => Ok(NetworkMessage::Alert(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Alert(e))
-            })?)),
-            Self::Reject(d) => Ok(NetworkMessage::Reject(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Reject(e))
-            })?)),
-            Self::FeeFilter(d) => Ok(NetworkMessage::FeeFilter(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::FeeFilter(e))
-            })?)),
-            Self::AddrV2(d) => Ok(NetworkMessage::AddrV2(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::AddrV2(e))
-            })?)),
-            Self::SendTxRcnCl(d) => Ok(NetworkMessage::SendTxRcnCl(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::SendTxRcnCl(e))
-            })?)),
-            Self::Feature(d) => Ok(NetworkMessage::Feature(d.end().map_err(|e| {
-                NetworkMessageDecoderError(NetworkMessageDecoderErrorInner::Feature(e))
-            })?)),
+            Self::Version(d) => map_end(d.end(), Msg::Version, Inner::Version),
+            Self::Addr(d) => map_end(d.end(), Msg::Addr, Inner::Addr),
+            Self::Inv(d) => map_end(d.end(), Msg::Inv, Inner::Inv),
+            Self::GetData(d) => map_end(d.end(), Msg::GetData, Inner::GetData),
+            Self::NotFound(d) => map_end(d.end(), Msg::NotFound, Inner::NotFound),
+            Self::GetBlocks(d) => map_end(d.end(), Msg::GetBlocks, Inner::GetBlocks),
+            Self::GetHeaders(d) => map_end(d.end(), Msg::GetHeaders, Inner::GetHeaders),
+            Self::Tx(d) => map_end(d.end(), Msg::Tx, Inner::Tx),
+            Self::Block(d) => map_end(d.end(), Msg::Block, Inner::Block),
+            Self::Headers(d) => map_end(d.end(), Msg::Headers, Inner::Headers),
+            Self::Ping(d) => map_end(d.end(), Msg::Ping, Inner::Ping),
+            Self::Pong(d) => map_end(d.end(), Msg::Pong, Inner::Pong),
+            Self::MerkleBlock(d) => map_end(d.end(), Msg::MerkleBlock, Inner::MerkleBlock),
+            Self::FilterLoad(d) => map_end(d.end(), Msg::FilterLoad, Inner::FilterLoad),
+            Self::FilterAdd(d) => map_end(d.end(), Msg::FilterAdd, Inner::FilterAdd),
+            Self::GetCFilters(d) => map_end(d.end(), Msg::GetCFilters, Inner::GetCFilters),
+            Self::CFilter(d) => map_end(d.end(), Msg::CFilter, Inner::CFilter),
+            Self::GetCFHeaders(d) => map_end(d.end(), Msg::GetCFHeaders, Inner::GetCFHeaders),
+            Self::CFHeaders(d) => map_end(d.end(), Msg::CFHeaders, Inner::CFHeaders),
+            Self::GetCFCheckpt(d) => map_end(d.end(), Msg::GetCFCheckpt, Inner::GetCFCheckpt),
+            Self::CFCheckpt(d) => map_end(d.end(), Msg::CFCheckpt, Inner::CFCheckpt),
+            Self::SendCmpct(d) => map_end(d.end(), Msg::SendCmpct, Inner::SendCmpct),
+            Self::CmpctBlock(d) => map_end(d.end(), Msg::CmpctBlock, Inner::CmpctBlock),
+            Self::GetBlockTxn(d) => map_end(d.end(), Msg::GetBlockTxn, Inner::GetBlockTxn),
+            Self::BlockTxn(d) => map_end(d.end(), Msg::BlockTxn, Inner::BlockTxn),
+            Self::Alert(d) => map_end(d.end(), Msg::Alert, Inner::Alert),
+            Self::Reject(d) => map_end(d.end(), Msg::Reject, Inner::Reject),
+            Self::FeeFilter(d) => map_end(d.end(), Msg::FeeFilter, Inner::FeeFilter),
+            Self::AddrV2(d) => map_end(d.end(), Msg::AddrV2, Inner::AddrV2),
+            Self::SendTxRcnCl(d) => map_end(d.end(), Msg::SendTxRcnCl, Inner::SendTxRcnCl),
+            Self::Feature(d) => map_end(d.end(), Msg::Feature, Inner::Feature),
             Self::Verack => Ok(NetworkMessage::Verack),
             Self::SendHeaders => Ok(NetworkMessage::SendHeaders),
             Self::MemPool => Ok(NetworkMessage::MemPool),
@@ -1359,8 +1253,7 @@ impl encoding::Decoder for NetworkMessageDecoder {
             Self::WtxidRelay => Ok(NetworkMessage::WtxidRelay),
             Self::FilterClear => Ok(NetworkMessage::FilterClear),
             Self::SendAddrV2 => Ok(NetworkMessage::SendAddrV2),
-            Self::Unknown { command, buffer } =>
-                Ok(NetworkMessage::Unknown { command, payload: buffer }),
+            Self::Unknown { command, buffer } => Ok(Msg::Unknown { command, payload: buffer }),
         }
     }
 

@@ -200,7 +200,8 @@ impl SerializedSignature {
     #[cfg(feature = "hex")]
     fn fmt_internal(&self, f: &mut fmt::Formatter, case: hex::Case) -> fmt::Result {
         if self.is_default() {
-            hex::fmt_hex_exact!(f, MAX_LEN - 1, self, case)
+            // 64 is the default width (no extra flag byte).
+            hex::fmt_hex_exact!(f, 64, self, case)
         } else {
             hex::fmt_hex_exact!(f, MAX_LEN, self, case)
         }
