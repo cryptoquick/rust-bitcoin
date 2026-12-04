@@ -302,6 +302,7 @@ jobs:
           ref: 02261a064d757bbaa5dd10e51f35d26d957131c3
           path: kani-src
           persist-credentials: false
+          submodules: true
       - name: "Build Kani from source"
         working-directory: kani-src
         run: |

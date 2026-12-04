@@ -196,7 +196,7 @@ const unsafe fn slice_assume_init_ref<T>(slice: &[MaybeUninit<T>]) -> &[T] {
     {
         // SAFETY: the caller must guarantee correctness and the code is literally the copy of
         // `assume_init_ref` from std.
-        unsafe { &*core::ptr::from_ref::<[MaybeUninit<T>]>(slice).cast::<[T]>() }
+        unsafe { &*(core::ptr::from_ref::<[MaybeUninit<T>]>(slice) as *const [T]) }
     }
 }
 
@@ -219,7 +219,7 @@ unsafe fn slice_assume_init_mut<T>(slice: &mut [MaybeUninit<T>]) -> &mut [T] {
     {
         // SAFETY: the caller must guarantee correctness and the code is literally the copy of
         // `assume_init_mut` from std.
-        unsafe { &mut *core::ptr::from_mut::<[MaybeUninit<T>]>(slice).cast::<[T]>() }
+        unsafe { &mut *(core::ptr::from_mut::<[MaybeUninit<T>]>(slice) as *mut [T]) }
     }
 }
 
@@ -251,7 +251,7 @@ impl<T: Copy, const CAP: usize> ArrayVec<T, CAP> {
     /// If the length would increase past CAP.
     #[track_caller]
     #[cfg_attr(creusot, requires(self@.len() < CAP@))]
-    #[cfg_attr(creusot, ensures((^self)@ == self@.push_back(element)))]
+    #[cfg_attr(creusot, ensures({ let mut s = self@; s.push_back(element); (^self)@ == s }))]
     pub fn push(&mut self, element: T) {
         self.try_push(element).expect("push past the capacity of the array");
     }
@@ -261,7 +261,7 @@ impl<T: Copy, const CAP: usize> ArrayVec<T, CAP> {
     /// # Errors
     ///
     /// Returns error if the `ArrayVec` is full.
-    #[cfg_attr(creusot, ensures(self@.len() < CAP@ ==> (^self)@ == self@.push_back(element) && result == Ok(())))]
+    #[cfg_attr(creusot, ensures(self@.len() < CAP@ ==> { let mut s = self@; s.push_back(element); (^self)@ == s } && result == Ok(())))]
     #[cfg_attr(creusot, ensures(self@.len() == CAP@ ==> (^self)@ == (*self)@ && match result { Ok(()) => false, Err(_) => true }))]
     pub fn try_push(&mut self, element: T) -> Result<(), CapacityExceededError> {
         let first =
