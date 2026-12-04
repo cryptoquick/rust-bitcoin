@@ -8,7 +8,7 @@
 set -euo pipefail
 
 repo=$(git rev-parse --show-toplevel)
-baseline=$(git merge-base HEAD origin/p2mr)
+baseline=$(git merge-base HEAD "origin/${GITHUB_BASE_REF:-p2mr}")
 wt="/tmp/p2mr-rbmt-api-$$"
 wrap="/tmp/p2mr-rbmt-gitwrap-$$"
 
@@ -48,4 +48,7 @@ fi
 set +e
 cargo rbmt api --baseline "$baseline"
 c=$?
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  exit "$c"
+fi
 test "$c" -eq 0 || test "$c" -eq 2
