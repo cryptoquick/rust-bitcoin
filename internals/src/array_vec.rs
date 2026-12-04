@@ -196,7 +196,7 @@ const unsafe fn slice_assume_init_ref<T>(slice: &[MaybeUninit<T>]) -> &[T] {
     {
         // SAFETY: the caller must guarantee correctness and the code is literally the copy of
         // `assume_init_ref` from std.
-        unsafe { &*(slice as *const [MaybeUninit<T>] as *const [T]) }
+        unsafe { &*core::ptr::from_ref::<[MaybeUninit<T>]>(slice).cast::<[T]>() }
     }
 }
 
@@ -219,7 +219,7 @@ unsafe fn slice_assume_init_mut<T>(slice: &mut [MaybeUninit<T>]) -> &mut [T] {
     {
         // SAFETY: the caller must guarantee correctness and the code is literally the copy of
         // `assume_init_mut` from std.
-        unsafe { &mut *(slice as *mut [MaybeUninit<T>] as *mut [T]) }
+        unsafe { &mut *core::ptr::from_mut::<[MaybeUninit<T>]>(slice).cast::<[T]>() }
     }
 }
 

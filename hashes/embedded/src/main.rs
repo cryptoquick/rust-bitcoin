@@ -12,6 +12,8 @@ use alloc::string::ToString;
 
 use bitcoin_hashes::{sha256, HashEngine};
 use bitcoin_io::Write;
+#[cfg(feature = "alloc")]
+use cortex_m as _;
 use cortex_m_rt::entry;
 use cortex_m_semihosting::debug;
 #[cfg(feature = "hex")]

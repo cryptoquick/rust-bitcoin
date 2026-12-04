@@ -11,6 +11,7 @@ use core::panic::PanicInfo;
 
 // use panic_halt as _;
 use bitcoin::{Address, AddressParams, WifKey};
+use cortex_m as _;
 use cortex_m_rt::entry;
 use cortex_m_semihosting::{debug, hprintln};
 use embedded_alloc::LlffHeap;

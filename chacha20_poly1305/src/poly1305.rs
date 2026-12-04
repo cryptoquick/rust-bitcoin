@@ -100,13 +100,11 @@ impl Poly1305 {
         #[cfg(all(target_arch = "aarch64", target_endian = "little", target_feature = "neon"))]
         let remaining_message = if remaining_message.len() >= 4 * 16 {
             let powers = neon::r_powers(&self.r);
-            let mut chunks = remaining_message.chunks_exact(4 * 16);
-            for chunk in &mut chunks {
-                if let Ok(chunk) = <&[u8; 4 * 16]>::try_from(chunk) {
-                    neon::process_4_blocks(&mut self.acc, &powers, chunk);
-                }
+            let (chunks, remaining_message) = remaining_message.as_chunks::<{ 4 * 16 }>();
+            for chunk in chunks {
+                neon::process_4_blocks(&mut self.acc, &powers, chunk);
             }
-            chunks.remainder()
+            remaining_message
         } else {
             remaining_message
         };
