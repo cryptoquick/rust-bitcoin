@@ -417,10 +417,10 @@ mod tests {
             assert_eq!(json, format!("{}", version));
             assert_eq!(serde_json::from_str::<WitnessVersion>(&json).unwrap(), wv);
 
-            let bin = bincode::serde::encode_to_vec(&wv, bincode::config::legacy()).unwrap();
+            let bin = bincode::serde::encode_to_vec(wv, bincode::config::legacy()).unwrap();
             assert_eq!(
                 bin,
-                bincode::serde::encode_to_vec(&version, bincode::config::legacy()).unwrap()
+                bincode::serde::encode_to_vec(version, bincode::config::legacy()).unwrap()
             );
             let (decoded, _) = bincode::serde::decode_from_slice::<WitnessVersion, _>(
                 &bin,

@@ -246,8 +246,8 @@ mod tests {
     fn serde_non_human_readable_wrong_length() {
         use alloc::string::ToString as _;
 
-        let ser = bincode::serde::encode_to_vec(&[0u8; 31].as_slice(), bincode::config::legacy())
-            .unwrap();
+        let ser =
+            bincode::serde::encode_to_vec([0u8; 31].as_slice(), bincode::config::legacy()).unwrap();
         let err = bincode::serde::decode_from_slice::<Txid, _>(&ser, bincode::config::legacy())
             .unwrap_err();
         assert!(err.to_string().contains(" 32 "));
@@ -257,7 +257,7 @@ mod tests {
     #[cfg(feature = "serde")] // Implies alloc and hex
     fn serde_non_human_readable_roundtrips() {
         let tc = dummy_test_case();
-        let ser = bincode::serde::encode_to_vec(&tc, bincode::config::legacy()).unwrap();
+        let ser = bincode::serde::encode_to_vec(tc, bincode::config::legacy()).unwrap();
         let (got, _) =
             bincode::serde::decode_from_slice::<Txid, _>(&ser, bincode::config::legacy()).unwrap();
         assert_eq!(got, tc);

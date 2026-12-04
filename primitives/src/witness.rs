@@ -1592,7 +1592,7 @@ mod tests {
     #[cfg_attr(miri, ignore)]
     fn from_iter_does_not_silently_lose_elements() {
         let n: usize = 4_000_001;
-        let witness: Witness = core::iter::repeat(&[0u8; 0]).take(n).collect();
+        let witness: Witness = core::iter::repeat_n(&[0u8; 0], n).collect();
         let len = witness.len();
         assert_eq!(
             len, n,

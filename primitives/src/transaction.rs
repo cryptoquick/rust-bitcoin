@@ -2264,7 +2264,7 @@ mod tests {
     fn out_point_serde_non_human_readable_roundtrips() {
         let out_point = tc_out_point();
 
-        let ser = bincode::serde::encode_to_vec(&out_point, bincode::config::legacy()).unwrap();
+        let ser = bincode::serde::encode_to_vec(out_point, bincode::config::legacy()).unwrap();
         let (got, _) =
             bincode::serde::decode_from_slice::<OutPoint, _>(&ser, bincode::config::legacy())
                 .unwrap();
@@ -2277,7 +2277,7 @@ mod tests {
     fn out_point_serde_big_endian_roundtrip() {
         let out_point = tc_out_point();
         let config = bincode::config::legacy().with_big_endian();
-        let encoded = bincode::serde::encode_to_vec(&out_point, config).unwrap();
+        let encoded = bincode::serde::encode_to_vec(out_point, config).unwrap();
         let (decoded, _) =
             bincode::serde::decode_from_slice::<OutPoint, _>(&encoded, config).unwrap();
 
