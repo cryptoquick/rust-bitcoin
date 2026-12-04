@@ -247,9 +247,13 @@ impl Decoder for TestArrayDecoder {
         self.inner.push_bytes(bytes)
     }
 
-    fn end(self) -> Result<Self::Output, Self::Error> { self.inner.end().map(TestArray) }
+    fn end(self) -> Result<Self::Output, Self::Error> {
+        self.inner.end().map(TestArray)
+    }
 
-    fn read_limit(&self) -> usize { self.inner.read_limit() }
+    fn read_limit(&self) -> usize {
+        self.inner.read_limit()
+    }
 }
 
 #[test]
@@ -308,7 +312,7 @@ fn decode_from_hex_larger_than_internal_buffer() {
     const COUNT: usize = 1100;
 
     let mut encoded = vec![0xFD, 0x4C, 0x04];
-    encoded.extend(core::iter::repeat(0xDEAD_BEEF_u32.to_le_bytes()).take(COUNT).flatten());
+    encoded.extend(core::iter::repeat_n(0xDEAD_BEEF_u32.to_le_bytes(), COUNT).flatten());
     assert!(encoded.len() > 4096);
 
     let mut hex = String::with_capacity(encoded.len() * 2);
@@ -475,7 +479,9 @@ impl Decoder for InnerDecoder {
         Ok(Inner(n))
     }
 
-    fn read_limit(&self) -> usize { self.0.read_limit() }
+    fn read_limit(&self) -> usize {
+        self.0.read_limit()
+    }
 }
 
 #[cfg(feature = "alloc")]
@@ -505,7 +511,9 @@ impl Decoder for TestDecoder {
         Ok(Test(v))
     }
 
-    fn read_limit(&self) -> usize { self.0.read_limit() }
+    fn read_limit(&self) -> usize {
+        self.0.read_limit()
+    }
 }
 
 #[cfg(feature = "alloc")]
@@ -616,14 +624,14 @@ fn vec_decoder_clone_mid_decode() {
 
 #[cfg(feature = "alloc")]
 fn two_fifty_six_elements() -> Test {
-    Test(core::iter::repeat(Inner(0xDEAD_BEEF)).take(256).collect())
+    Test(core::iter::repeat_n(Inner(0xDEAD_BEEF), 256).collect())
 }
 
 #[cfg(feature = "alloc")]
 fn two_fifty_six_elements_encoded() -> Vec<u8> {
     [0xFD, 0x00, 0x01] // 256 encoded as a  compact size.
         .into_iter()
-        .chain(core::iter::repeat(0xDEAD_BEEF_u32.to_le_bytes()).take(256).flatten())
+        .chain(core::iter::repeat_n(0xDEAD_BEEF_u32.to_le_bytes(), 256).flatten())
         .collect()
 }
 
@@ -771,7 +779,9 @@ fn decode_from_read_unbuffered_with_loses_unconsumed_bytes() {
             }
         }
 
-        fn read_limit(&self) -> usize { 4 - self.buf.len() }
+        fn read_limit(&self) -> usize {
+            4 - self.buf.len()
+        }
     }
 
     impl Decode for OneAtATime {

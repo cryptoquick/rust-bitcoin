@@ -23,13 +23,19 @@ use core::arch::x86_64::{
 // https://github.com/bitcoin/bitcoin/blob/master/src/crypto/sha256_avx2.cpp
 
 #[inline(always)]
-unsafe fn K(x: u32) -> __m256i { _mm256_set1_epi32(x as i32) }
+unsafe fn K(x: u32) -> __m256i {
+    _mm256_set1_epi32(x as i32)
+}
 
 #[inline(always)]
-unsafe fn Add(x: __m256i, y: __m256i) -> __m256i { _mm256_add_epi32(x, y) }
+unsafe fn Add(x: __m256i, y: __m256i) -> __m256i {
+    _mm256_add_epi32(x, y)
+}
 
 #[inline(always)]
-unsafe fn Add3(x: __m256i, y: __m256i, z: __m256i) -> __m256i { Add(Add(x, y), z) }
+unsafe fn Add3(x: __m256i, y: __m256i, z: __m256i) -> __m256i {
+    Add(Add(x, y), z)
+}
 
 #[inline(always)]
 unsafe fn Add4(x: __m256i, y: __m256i, z: __m256i, w: __m256i) -> __m256i {
@@ -46,28 +52,44 @@ macro_rules! inc3 { ($w:ident, $a:expr, $b:expr) => {{ $w = Add3($w, $a, $b); $w
 macro_rules! inc4 { ($w:ident, $a:expr, $b:expr, $c:expr) => {{ $w = Add4($w, $a, $b, $c); $w }}; }
 
 #[inline(always)]
-unsafe fn Xor(x: __m256i, y: __m256i) -> __m256i { _mm256_xor_si256(x, y) }
+unsafe fn Xor(x: __m256i, y: __m256i) -> __m256i {
+    _mm256_xor_si256(x, y)
+}
 
 #[inline(always)]
-unsafe fn Xor3(x: __m256i, y: __m256i, z: __m256i) -> __m256i { Xor(Xor(x, y), z) }
+unsafe fn Xor3(x: __m256i, y: __m256i, z: __m256i) -> __m256i {
+    Xor(Xor(x, y), z)
+}
 
 #[inline(always)]
-unsafe fn Or(x: __m256i, y: __m256i) -> __m256i { _mm256_or_si256(x, y) }
+unsafe fn Or(x: __m256i, y: __m256i) -> __m256i {
+    _mm256_or_si256(x, y)
+}
 
 #[inline(always)]
-unsafe fn And(x: __m256i, y: __m256i) -> __m256i { _mm256_and_si256(x, y) }
+unsafe fn And(x: __m256i, y: __m256i) -> __m256i {
+    _mm256_and_si256(x, y)
+}
 
 #[inline(always)]
-unsafe fn ShR<const N: i32>(x: __m256i) -> __m256i { _mm256_srli_epi32::<N>(x) }
+unsafe fn ShR<const N: i32>(x: __m256i) -> __m256i {
+    _mm256_srli_epi32::<N>(x)
+}
 
 #[inline(always)]
-unsafe fn ShL<const N: i32>(x: __m256i) -> __m256i { _mm256_slli_epi32::<N>(x) }
+unsafe fn ShL<const N: i32>(x: __m256i) -> __m256i {
+    _mm256_slli_epi32::<N>(x)
+}
 
 #[inline(always)]
-unsafe fn Ch(x: __m256i, y: __m256i, z: __m256i) -> __m256i { Xor(z, And(x, Xor(y, z))) }
+unsafe fn Ch(x: __m256i, y: __m256i, z: __m256i) -> __m256i {
+    Xor(z, And(x, Xor(y, z)))
+}
 
 #[inline(always)]
-unsafe fn Maj(x: __m256i, y: __m256i, z: __m256i) -> __m256i { Or(And(x, y), And(z, Or(x, y))) }
+unsafe fn Maj(x: __m256i, y: __m256i, z: __m256i) -> __m256i {
+    Or(And(x, y), And(z, Or(x, y)))
+}
 
 #[inline(always)]
 unsafe fn Sigma0(x: __m256i) -> __m256i {

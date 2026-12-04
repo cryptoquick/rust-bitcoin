@@ -30,11 +30,15 @@ mod encapsulate {
     impl FeeRate {
         /// Constructs a new [`FeeRate`] from satoshis per 1,000,000 virtual bytes.
         #[inline]
-        pub(crate) const fn from_sat_per_mvb(sat_mvb: u64) -> Self { Self(sat_mvb) }
+        pub(crate) const fn from_sat_per_mvb(sat_mvb: u64) -> Self {
+            Self(sat_mvb)
+        }
 
         /// Converts to sat/MvB.
         #[inline]
-        pub(crate) const fn to_sat_per_mvb(self) -> u64 { self.0 }
+        pub(crate) const fn to_sat_per_mvb(self) -> u64 {
+            self.0
+        }
     }
 }
 #[doc(inline)]
@@ -146,27 +150,39 @@ impl FeeRate {
 
     /// Converts to sat/kwu rounding down.
     #[inline]
-    pub const fn to_sat_per_kwu_floor(self) -> u64 { self.to_sat_per_mvb() / 4_000 }
+    pub const fn to_sat_per_kwu_floor(self) -> u64 {
+        self.to_sat_per_mvb() / 4_000
+    }
 
     /// Converts to sat/kwu rounding up.
     #[inline]
-    pub const fn to_sat_per_kwu_ceil(self) -> u64 { self.to_sat_per_mvb().div_ceil(4_000) }
+    pub const fn to_sat_per_kwu_ceil(self) -> u64 {
+        self.to_sat_per_mvb().div_ceil(4_000)
+    }
 
     /// Converts to sat/vB rounding down.
     #[inline]
-    pub const fn to_sat_per_vb_floor(self) -> u64 { self.to_sat_per_mvb() / 1_000_000 }
+    pub const fn to_sat_per_vb_floor(self) -> u64 {
+        self.to_sat_per_mvb() / 1_000_000
+    }
 
     /// Converts to sat/vB rounding up.
     #[inline]
-    pub const fn to_sat_per_vb_ceil(self) -> u64 { self.to_sat_per_mvb().div_ceil(1_000_000) }
+    pub const fn to_sat_per_vb_ceil(self) -> u64 {
+        self.to_sat_per_mvb().div_ceil(1_000_000)
+    }
 
     /// Converts to sat/kvb rounding down.
     #[inline]
-    pub const fn to_sat_per_kvb_floor(self) -> u64 { self.to_sat_per_mvb() / 1_000 }
+    pub const fn to_sat_per_kvb_floor(self) -> u64 {
+        self.to_sat_per_mvb() / 1_000
+    }
 
     /// Converts to sat/kvb rounding up.
     #[inline]
-    pub const fn to_sat_per_kvb_ceil(self) -> u64 { self.to_sat_per_mvb().div_ceil(1_000) }
+    pub const fn to_sat_per_kvb_ceil(self) -> u64 {
+        self.to_sat_per_mvb().div_ceil(1_000)
+    }
 
     /// Checked multiplication.
     ///
@@ -270,7 +286,7 @@ impl FeeRate {
         // 1 MvB = 4,000,000 wu.
         let denominator = 4_000_000_u128;
         let quotient = numerator / denominator;
-        let fee_sat = if numerator % denominator == 0 { quotient } else { quotient + 1 };
+        let fee_sat = if numerator.is_multiple_of(denominator) { quotient } else { quotient + 1 };
         if fee_sat <= const_casts::u64_to_u128(Amount::MAX.to_sat()) {
             if let Ok(fee_amount) = Amount::from_sat(fee_sat as u64) {
                 return NumOpResult::Valid(fee_amount);

@@ -251,7 +251,7 @@ impl<T: Copy, const CAP: usize> ArrayVec<T, CAP> {
     /// If the length would increase past CAP.
     #[track_caller]
     #[cfg_attr(creusot, requires(self@.len() < CAP@))]
-    #[cfg_attr(creusot, ensures({ let mut s = self@; s.push_back(element); (^self)@ == s }))]
+    #[cfg_attr(creusot, ensures((^self)@ == self@.snoc(element)))]
     pub fn push(&mut self, element: T) {
         self.try_push(element).expect("push past the capacity of the array");
     }
@@ -261,7 +261,7 @@ impl<T: Copy, const CAP: usize> ArrayVec<T, CAP> {
     /// # Errors
     ///
     /// Returns error if the `ArrayVec` is full.
-    #[cfg_attr(creusot, ensures(self@.len() < CAP@ ==> { let mut s = self@; s.push_back(element); (^self)@ == s } && result == Ok(())))]
+    #[cfg_attr(creusot, ensures(self@.len() < CAP@ ==> (^self)@ == self@.snoc(element) && result == Ok(())))]
     #[cfg_attr(creusot, ensures(self@.len() == CAP@ ==> (^self)@ == (*self)@ && match result { Ok(()) => false, Err(_) => true }))]
     pub fn try_push(&mut self, element: T) -> Result<(), CapacityExceededError> {
         let first =

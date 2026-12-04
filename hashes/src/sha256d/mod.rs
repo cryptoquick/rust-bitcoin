@@ -38,20 +38,30 @@ pub struct HashEngine(sha256::HashEngine);
 
 impl HashEngine {
     /// Constructs a new `SHA256d` hash engine.
-    pub const fn new() -> Self { Self(sha256::HashEngine::new()) }
+    pub const fn new() -> Self {
+        Self(sha256::HashEngine::new())
+    }
 }
 
 impl Default for HashEngine {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl crate::HashEngine for HashEngine {
     type Hash = Hash;
     const BLOCK_SIZE: usize = 64; // Same as sha256::HashEngine::BLOCK_SIZE;
 
-    fn input(&mut self, data: &[u8]) { self.0.input(data) }
-    fn n_bytes_hashed(&self) -> u64 { self.0.n_bytes_hashed() }
-    fn finalize(self) -> Self::Hash { Hash::from_engine(self) }
+    fn input(&mut self, data: &[u8]) {
+        self.0.input(data)
+    }
+    fn n_bytes_hashed(&self) -> u64 {
+        self.0.n_bytes_hashed()
+    }
+    fn finalize(self) -> Self::Hash {
+        Hash::from_engine(self)
+    }
 }
 
 #[cfg(test)]

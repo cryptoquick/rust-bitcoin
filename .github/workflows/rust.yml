@@ -308,6 +308,10 @@ jobs:
         run: |
           unset RUSTUP_TOOLCHAIN
           cargo build-dev -- --release
+      # cargo build-dev does not install CBMC. cargo kani --only-codegen still invokes goto-cc.
+      - name: "Install CBMC"
+        working-directory: kani-src
+        run: ./scripts/setup/ubuntu/install_cbmc.sh
       - name: "Build Kani proofs"
         run: |
           unset RUSTUP_TOOLCHAIN

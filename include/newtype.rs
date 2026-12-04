@@ -89,7 +89,7 @@ macro_rules! _transparent_ref_conversion {
             // with the same layout and validity invariants and the previous pointer was created
             // directly from a reference. (Notice repr(transparent).)
             // The lifetime of the input reference matches the lifetime of the returned reference.
-            unsafe { &*($from_ref_arg_name as *const $inner as *const Self) }
+            unsafe { &*(core::ptr::from_ref::<$inner>($from_ref_arg_name) as *const Self) }
         }
     };
     (
@@ -104,7 +104,7 @@ macro_rules! _transparent_ref_conversion {
             // with the same layout and validity invariants and the previous pointer was created
             // directly from a reference. (Notice repr(transparent).)
             // The lifetime of the input reference matches the lifetime of the returned reference.
-            unsafe { &mut *($from_mut_arg_name as *mut $inner as *mut Self) }
+            unsafe { &mut *(core::ptr::from_mut::<$inner>($from_mut_arg_name) as *mut Self) }
         }
     };
     (

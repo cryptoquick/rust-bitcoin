@@ -21,13 +21,19 @@ use core::arch::x86_64::{
 // https://github.com/bitcoin/bitcoin/blob/master/src/crypto/sha256_sse41.cpp
 
 #[inline(always)]
-unsafe fn K(x: u32) -> __m128i { _mm_set1_epi32(x as i32) }
+unsafe fn K(x: u32) -> __m128i {
+    _mm_set1_epi32(x as i32)
+}
 
 #[inline(always)]
-unsafe fn Add(x: __m128i, y: __m128i) -> __m128i { _mm_add_epi32(x, y) }
+unsafe fn Add(x: __m128i, y: __m128i) -> __m128i {
+    _mm_add_epi32(x, y)
+}
 
 #[inline(always)]
-unsafe fn Add3(x: __m128i, y: __m128i, z: __m128i) -> __m128i { Add(Add(x, y), z) }
+unsafe fn Add3(x: __m128i, y: __m128i, z: __m128i) -> __m128i {
+    Add(Add(x, y), z)
+}
 
 #[inline(always)]
 unsafe fn Add4(x: __m128i, y: __m128i, z: __m128i, w: __m128i) -> __m128i {
@@ -44,28 +50,44 @@ macro_rules! inc3 { ($w:ident, $a:expr, $b:expr) => {{ $w = Add3($w, $a, $b); $w
 macro_rules! inc4 { ($w:ident, $a:expr, $b:expr, $c:expr) => {{ $w = Add4($w, $a, $b, $c); $w }}; }
 
 #[inline(always)]
-unsafe fn Xor(x: __m128i, y: __m128i) -> __m128i { _mm_xor_si128(x, y) }
+unsafe fn Xor(x: __m128i, y: __m128i) -> __m128i {
+    _mm_xor_si128(x, y)
+}
 
 #[inline(always)]
-unsafe fn Xor3(x: __m128i, y: __m128i, z: __m128i) -> __m128i { Xor(Xor(x, y), z) }
+unsafe fn Xor3(x: __m128i, y: __m128i, z: __m128i) -> __m128i {
+    Xor(Xor(x, y), z)
+}
 
 #[inline(always)]
-unsafe fn Or(x: __m128i, y: __m128i) -> __m128i { _mm_or_si128(x, y) }
+unsafe fn Or(x: __m128i, y: __m128i) -> __m128i {
+    _mm_or_si128(x, y)
+}
 
 #[inline(always)]
-unsafe fn And(x: __m128i, y: __m128i) -> __m128i { _mm_and_si128(x, y) }
+unsafe fn And(x: __m128i, y: __m128i) -> __m128i {
+    _mm_and_si128(x, y)
+}
 
 #[inline(always)]
-unsafe fn ShR<const N: i32>(x: __m128i) -> __m128i { _mm_srli_epi32::<N>(x) }
+unsafe fn ShR<const N: i32>(x: __m128i) -> __m128i {
+    _mm_srli_epi32::<N>(x)
+}
 
 #[inline(always)]
-unsafe fn ShL<const N: i32>(x: __m128i) -> __m128i { _mm_slli_epi32::<N>(x) }
+unsafe fn ShL<const N: i32>(x: __m128i) -> __m128i {
+    _mm_slli_epi32::<N>(x)
+}
 
 #[inline(always)]
-unsafe fn Ch(x: __m128i, y: __m128i, z: __m128i) -> __m128i { Xor(z, And(x, Xor(y, z))) }
+unsafe fn Ch(x: __m128i, y: __m128i, z: __m128i) -> __m128i {
+    Xor(z, And(x, Xor(y, z)))
+}
 
 #[inline(always)]
-unsafe fn Maj(x: __m128i, y: __m128i, z: __m128i) -> __m128i { Or(And(x, y), And(z, Or(x, y))) }
+unsafe fn Maj(x: __m128i, y: __m128i, z: __m128i) -> __m128i {
+    Or(And(x, y), And(z, Or(x, y)))
+}
 
 #[inline(always)]
 unsafe fn Sigma0(x: __m128i) -> __m128i {

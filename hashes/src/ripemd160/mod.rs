@@ -86,14 +86,20 @@ impl HashEngine {
 }
 
 impl Default for HashEngine {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl crate::HashEngine for HashEngine {
     type Hash = Hash;
     const BLOCK_SIZE: usize = 64;
 
-    fn n_bytes_hashed(&self) -> u64 { self.bytes_hashed }
+    fn n_bytes_hashed(&self) -> u64 {
+        self.bytes_hashed
+    }
     crate::internal_macros::impl_engine_input!();
-    fn finalize(self) -> Self::Hash { Hash::from_engine(self) }
+    fn finalize(self) -> Self::Hash {
+        Hash::from_engine(self)
+    }
 }
