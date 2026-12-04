@@ -17,9 +17,9 @@ alloc = ["cortex-m", "embedded-alloc", "bitcoin_hashes/alloc"]
 hex = ["bitcoin_hashes/hex"]
 
 [dependencies]
-cortex-m-rt = "0.6.10"
-cortex-m-semihosting = "0.3.3"
-panic-halt = "0.2.0"
+cortex-m-rt = "0.7.7"
+cortex-m-semihosting = "0.6.0"
+panic-halt = "1.0.0"
 cortex-m = { version = "0.7.6", features = ["critical-section-single-core"], optional = true }
 embedded-alloc = { version = "0.7.0", default-features = false, features = ["llff"], optional = true }
 bitcoin_hashes = { path="../", default-features = false, features = [] }

@@ -10,7 +10,7 @@ categories = ["cryptography::cryptocurrencies"]
 keywords = ["bitcoin", "peer-to-peer", "cryptography"]
 readme = "README.md"
 edition = "2021"
-rust-version = "1.74.0"
+rust-version = "1.100.1"
 exclude = ["tests", "contrib"]
 
 [features]
@@ -21,10 +21,10 @@ serde = ["hashes/serde", "alloc", "hex"]
 hex = ["hashes/hex", "primitives/hex"]
 
 [dependencies]
-encoding = { package = "bitcoin-consensus-encoding", path = "../consensus_encoding", version = "1.2.0", default-features = false }
+encoding = { package = "bitcoin-consensus-encoding", path = "../consensus_encoding", version = "1.3.0", default-features = false }
 hashes = { package = "bitcoin_hashes", path = "../hashes", version = "1.2.0", default-features = false }
 internals = { package = "bitcoin-internals", path = "../internals", version = "0.8.2" }
-primitives = { package = "bitcoin-primitives", path = "../primitives", version = "0.104.0", default-features = false }
+primitives = { package = "bitcoin-p2mr-primitives", path = "../primitives", version = "0.33.0-beta-p2mr-pqc.1", default-features = false }
 
 [dev-dependencies]
 hex = { package = "hex-conservative", version = "1.1.0", default-features = false, features = ["alloc"] }

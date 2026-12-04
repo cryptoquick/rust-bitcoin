@@ -2,6 +2,8 @@ alias ulf := update-lock-files
 alias ci-api := ci-generate-api
 alias check-local := check
 
+export RBMT_LOG_LEVEL := env("RBMT_LOG_LEVEL", "progress")
+
 _default:
   @just --list
 
@@ -75,12 +77,16 @@ ci-encodable:
 ci-mutants:
   nix develop .#ci --command bash -c 'git diff origin/p2mr.. -- "*.rs" | tee git.diff && cargo mutants --no-shuffle --in-diff git.diff'
 
+# Check error re-exports.
+
 check-error-reexports:
   {{justfile_directory()}}/contrib/check-error-reexports.sh
 
 [group('scripts')]
 @query-api crate command:
   {{justfile_directory()}}/contrib/api.sh $1 $2
+
+# Generate a dependency tree for workspace crates.
 
 [group('scripts')]
 gen-dep-tree:
