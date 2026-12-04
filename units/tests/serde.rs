@@ -909,7 +909,7 @@ fn le_bytes() -> [u8; 32] {
 fn serde_regression_work() {
     let work = Work::from_le_bytes(le_bytes());
 
-    let got = bincode::serde::encode_to_vec(&work, bincode::config::legacy()).unwrap();
+    let got = bincode::serde::encode_to_vec(work, bincode::config::legacy()).unwrap();
     let want = include_bytes!("data/u256_bincode") as &[_];
     assert_eq!(got, want);
 }
@@ -918,7 +918,7 @@ fn serde_regression_work() {
 fn serde_regression_target() {
     let target = Target::from_le_bytes(le_bytes());
 
-    let got = bincode::serde::encode_to_vec(&target, bincode::config::legacy()).unwrap();
+    let got = bincode::serde::encode_to_vec(target, bincode::config::legacy()).unwrap();
     let want = include_bytes!("data/u256_bincode") as &[_];
     assert_eq!(got, want);
 }

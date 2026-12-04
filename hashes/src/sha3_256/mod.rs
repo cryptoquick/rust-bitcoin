@@ -127,7 +127,7 @@ impl KeccakState {
 
     #[inline(always)]
     fn xor_assign(&mut self, x: usize, y: usize, val: u64) {
-        self.0[ind(x, y)] ^= val
+        self.0[ind(x, y)] ^= val;
     }
 
     #[inline(always)]

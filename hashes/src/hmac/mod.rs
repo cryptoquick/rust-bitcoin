@@ -178,7 +178,7 @@ impl<T: HashEngine> HashEngine for HmacEngine<T> {
         self.iengine.n_bytes_hashed()
     }
     fn input(&mut self, buf: &[u8]) {
-        self.iengine.input(buf)
+        self.iengine.input(buf);
     }
     fn finalize(mut self) -> Self::Hash {
         let ihash = self.iengine.finalize();
