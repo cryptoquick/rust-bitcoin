@@ -107,7 +107,9 @@ mod error {
     pub struct FilterHashDecoderError(pub(crate) UnexpectedEofError);
 
     impl From<Infallible> for FilterHashDecoderError {
-        fn from(never: Infallible) -> Self { match never {} }
+        fn from(never: Infallible) -> Self {
+            match never {}
+        }
     }
 
     impl fmt::Display for FilterHashDecoderError {
@@ -118,7 +120,9 @@ mod error {
 
     #[cfg(feature = "std")]
     impl std::error::Error for FilterHashDecoderError {
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&self.0)
+        }
     }
 
     /// An error consensus decoding a [`FilterHeader`](super::FilterHeader).
@@ -126,7 +130,9 @@ mod error {
     pub struct FilterHeaderDecoderError(pub(crate) UnexpectedEofError);
 
     impl From<Infallible> for FilterHeaderDecoderError {
-        fn from(never: Infallible) -> Self { match never {} }
+        fn from(never: Infallible) -> Self {
+            match never {}
+        }
     }
 
     impl fmt::Display for FilterHeaderDecoderError {
@@ -137,6 +143,8 @@ mod error {
 
     #[cfg(feature = "std")]
     impl std::error::Error for FilterHeaderDecoderError {
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&self.0)
+        }
     }
 }

@@ -61,7 +61,9 @@ fn encode_to_custom_type() {
             self.count += buf.len();
             Ok(())
         }
-        fn flush(&mut self) -> Result<(), io::Error> { Ok(()) }
+        fn flush(&mut self) -> Result<(), io::Error> {
+            Ok(())
+        }
     }
 
     let data = dummy_utxo();
@@ -106,10 +108,14 @@ mod pretend_this_is_some_other_crate {
 
     impl WriteCounter {
         /// Constructs a new `WriteCounter`.
-        pub fn new() -> Self { Self { count: 0 } }
+        pub fn new() -> Self {
+            Self { count: 0 }
+        }
 
         /// Returns the number of bytes written to this counter.
-        pub fn written(&self) -> usize { self.count }
+        pub fn written(&self) -> usize {
+            self.count
+        }
     }
 
     impl std::io::Write for WriteCounter {
@@ -122,7 +128,9 @@ mod pretend_this_is_some_other_crate {
             self.count += buf.len();
             Ok(())
         }
-        fn flush(&mut self) -> Result<(), std::io::Error> { Ok(()) }
+        fn flush(&mut self) -> Result<(), std::io::Error> {
+            Ok(())
+        }
     }
 }
 

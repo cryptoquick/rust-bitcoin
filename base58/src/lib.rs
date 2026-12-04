@@ -228,11 +228,12 @@ pub fn decode_check_to_array<const N: usize>(data: &str) -> Result<[u8; N], Deco
     build_base256(data, &mut scratch)
         .map_err(|e| match e {
             // Too long to decode within the fixed buffer. Report an approximate decoded length.
-            Base256Error::Buffer(_) =>
+            Base256Error::Buffer(_) => {
                 DecodeCheckArrayErrorInner::UnexpectedLength(UnexpectedLengthError {
                     expected: N,
                     actual: data.len() * 11 / 15,
-                }),
+                })
+            }
             Base256Error::InvalidChar(err) => DecodeCheckArrayErrorInner::InvalidCharacter(err),
         })
         .map_err(DecodeCheckArrayError)?;
@@ -403,19 +404,27 @@ impl Base58CkString {
 
     /// Returns the number of bytes/ASCII chars in the base58check-encoded string.
     #[allow(clippy::len_without_is_empty)] // checksum means byte length is always > 0
-    pub fn len(&self) -> usize { self.as_bytes().len() }
+    pub fn len(&self) -> usize {
+        self.as_bytes().len()
+    }
 }
 
 impl AsRef<str> for Base58CkString {
-    fn as_ref(&self) -> &str { self.as_str() }
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
 }
 
 impl AsRef<[u8]> for Base58CkString {
-    fn as_ref(&self) -> &[u8] { self.as_bytes() }
+    fn as_ref(&self) -> &[u8] {
+        self.as_bytes()
+    }
 }
 
 impl fmt::Display for Base58CkString {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { self.as_str().fmt(f) }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        self.as_str().fmt(f)
+    }
 }
 
 impl fmt::Debug for Base58CkString {
@@ -454,29 +463,45 @@ impl Buffer for Vec<u8> {
         Ok(())
     }
 
-    fn slice(&self) -> &[u8] { self }
+    fn slice(&self) -> &[u8] {
+        self
+    }
 
-    fn slice_mut(&mut self) -> &mut [u8] { self }
+    fn slice_mut(&mut self) -> &mut [u8] {
+        self
+    }
 }
 
 impl<const N: usize> Buffer for ArrayVec<u8, N> {
     type Err = internals::array_vec::error::CapacityExceededError;
 
-    fn try_push(&mut self, val: u8) -> Result<(), Self::Err> { self.try_push(val) }
+    fn try_push(&mut self, val: u8) -> Result<(), Self::Err> {
+        self.try_push(val)
+    }
 
-    fn slice(&self) -> &[u8] { self.as_slice() }
+    fn slice(&self) -> &[u8] {
+        self.as_slice()
+    }
 
-    fn slice_mut(&mut self) -> &mut [u8] { self.as_mut_slice() }
+    fn slice_mut(&mut self) -> &mut [u8] {
+        self.as_mut_slice()
+    }
 }
 
 impl<const N: usize> Buffer for ext_array_vec::ExtendedArrayVec<N> {
     type Err = CapacityExceededError;
 
-    fn try_push(&mut self, val: u8) -> Result<(), Self::Err> { self.try_push(val) }
+    fn try_push(&mut self, val: u8) -> Result<(), Self::Err> {
+        self.try_push(val)
+    }
 
-    fn slice(&self) -> &[u8] { self.as_slice() }
+    fn slice(&self) -> &[u8] {
+        self.as_slice()
+    }
 
-    fn slice_mut(&mut self) -> &mut [u8] { self.as_mut_slice() }
+    fn slice_mut(&mut self) -> &mut [u8] {
+        self.as_mut_slice()
+    }
 }
 
 // Base58 encode the data in the iterator `data` to the buffer buf as ASCII bytes

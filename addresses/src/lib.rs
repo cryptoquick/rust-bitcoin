@@ -885,7 +885,7 @@ impl Address {
         match *self.inner() {
             AddressInner::P2pkh { .. } => Some(AddressType::P2pkh),
             AddressInner::P2sh { .. } => Some(AddressType::P2sh),
-            AddressInner::Segwit { ref program, hrp: _ } =>
+            AddressInner::Segwit { ref program, hrp: _ } => {
                 if program.is_p2wpkh() {
                     Some(AddressType::P2wpkh)
                 } else if program.is_p2wsh() {
@@ -898,7 +898,8 @@ impl Address {
                     Some(AddressType::P2a)
                 } else {
                     None
-                },
+                }
+            }
         }
     }
 

@@ -221,16 +221,24 @@ impl<B: AsRef<[u8]>> BasicFilter<B> {
     }
 
     /// Returns the serialized BIP-0158 filter.
-    pub fn as_bytes(&self) -> &[u8] { self.bytes.as_ref() }
+    pub fn as_bytes(&self) -> &[u8] {
+        self.bytes.as_ref()
+    }
 
     /// Unwraps the filter into its serialized representation.
-    pub fn into_bytes(self) -> B { self.bytes }
+    pub fn into_bytes(self) -> B {
+        self.bytes
+    }
 
     /// Returns the element count of this filter.
-    pub fn element_count(&self) -> u32 { self.element_count }
+    pub fn element_count(&self) -> u32 {
+        self.element_count
+    }
 
     /// Returns `true` if this filter contains no elements.
-    pub fn is_empty(&self) -> bool { self.element_count() == 0 }
+    pub fn is_empty(&self) -> bool {
+        self.element_count() == 0
+    }
 
     fn match_sorted_batch<I, T>(
         &self,
@@ -269,11 +277,15 @@ impl<B: AsRef<[u8]>> BasicFilter<B> {
         false
     }
 
-    fn payload(&self) -> &[u8] { &self.bytes.as_ref()[usize::from(self.payload_offset)..] }
+    fn payload(&self) -> &[u8] {
+        &self.bytes.as_ref()[usize::from(self.payload_offset)..]
+    }
 }
 
 impl<B: AsRef<[u8]>> AsRef<[u8]> for BasicFilter<B> {
-    fn as_ref(&self) -> &[u8] { self.as_bytes() }
+    fn as_ref(&self) -> &[u8] {
+        self.as_bytes()
+    }
 }
 
 fn map_to_range(hash: u64, range: u64) -> u64 {
@@ -378,7 +390,9 @@ struct BitReader<'a> {
 }
 
 impl<'a> BitReader<'a> {
-    fn new(bytes: &'a [u8]) -> Self { Self { bytes, bit_position: 0 } }
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, bit_position: 0 }
+    }
 
     fn read_bits(&mut self, mut count: u8) -> Result<u64, DecodeError> {
         let mut value = 0u64;
@@ -416,7 +430,9 @@ impl<'a> BitReader<'a> {
         Ok((quotient << BASIC_FILTER_P) | self.read_bits(BASIC_FILTER_P)?)
     }
 
-    fn consumed_bytes(&self) -> usize { self.bit_position.saturating_add(7) / 8 }
+    fn consumed_bytes(&self) -> usize {
+        self.bit_position.saturating_add(7) / 8
+    }
 }
 
 #[cfg(feature = "alloc")]
@@ -428,7 +444,9 @@ struct BitWriter {
 
 #[cfg(feature = "alloc")]
 impl BitWriter {
-    fn new(bytes: Vec<u8>) -> Self { Self { bytes, partial: 0, bit_offset: 0 } }
+    fn new(bytes: Vec<u8>) -> Self {
+        Self { bytes, partial: 0, bit_offset: 0 }
+    }
 
     fn write_bits(&mut self, value: u64, mut count: u8) {
         while count > 0 {
@@ -526,8 +544,9 @@ mod error {
                 Self::ElementCountTooLarge(count) => {
                     write!(f, "filter element count {} is not less than 2^32", count)
                 }
-                Self::FilterTooShort =>
-                    f.write_str("filter is shorter than its element count requires"),
+                Self::FilterTooShort => {
+                    f.write_str("filter is shorter than its element count requires")
+                }
                 Self::ValueOverflow => f.write_str("Golomb-Rice value overflows u64"),
                 Self::TrailingData => f.write_str("filter contains trailing data"),
             }
