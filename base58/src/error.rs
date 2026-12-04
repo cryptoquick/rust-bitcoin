@@ -57,9 +57,7 @@ impl DecodeCheckError {
 
 #[cfg(feature = "alloc")]
 impl From<Infallible> for DecodeCheckError {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 #[cfg(feature = "alloc")]
@@ -98,9 +96,7 @@ pub(super) struct IncorrectChecksumError {
 }
 
 impl From<Infallible> for IncorrectChecksumError {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for IncorrectChecksumError {
@@ -131,9 +127,7 @@ pub(super) struct TooShortError {
 
 #[cfg(feature = "alloc")]
 impl From<Infallible> for TooShortError {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 #[cfg(feature = "alloc")]
@@ -169,15 +163,11 @@ pub(super) struct InputTooLongErrorInner {
 
 impl InputTooLongError {
     /// Returns the length of the input data in bytes (excluding the 4 checksum bytes).
-    pub fn input_length(&self) -> usize {
-        self.0.input_len
-    }
+    pub fn input_length(&self) -> usize { self.0.input_len }
 }
 
 impl From<Infallible> for InputTooLongError {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for InputTooLongError {
@@ -239,9 +229,7 @@ impl DecodeCheckArrayError {
 }
 
 impl From<Infallible> for DecodeCheckArrayError {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for DecodeCheckArrayError {
@@ -282,9 +270,7 @@ pub(super) struct UnexpectedLengthError {
 }
 
 impl From<Infallible> for UnexpectedLengthError {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for UnexpectedLengthError {
@@ -321,20 +307,14 @@ pub(super) struct InvalidCharacterErrorInner {
 }
 
 impl InvalidCharacterError {
-    pub(super) fn new(invalid: u8) -> Self {
-        Self(InvalidCharacterErrorInner { invalid })
-    }
+    pub(super) fn new(invalid: u8) -> Self { Self(InvalidCharacterErrorInner { invalid }) }
 
     /// Returns the invalid base58 character.
-    pub fn invalid_character(&self) -> u8 {
-        self.0.invalid
-    }
+    pub fn invalid_character(&self) -> u8 { self.0.invalid }
 }
 
 impl From<Infallible> for InvalidCharacterError {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for InvalidCharacterError {

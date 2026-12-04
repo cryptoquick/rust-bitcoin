@@ -90,17 +90,13 @@ pub struct WitnessScriptSizeError {
 impl WitnessScriptSizeError {
     /// Returns the invalid witness script size.
     #[inline]
-    pub fn invalid_size(&self) -> usize {
-        self.size
-    }
+    pub fn invalid_size(&self) -> usize { self.size }
 }
 
 #[cfg(feature = "alloc")]
 impl From<Infallible> for WitnessScriptSizeError {
     #[inline]
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 #[cfg(feature = "alloc")]

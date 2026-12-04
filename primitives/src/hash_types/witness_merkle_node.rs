@@ -31,16 +31,12 @@ include!("./generic.rs");
 impl WitnessMerkleNode {
     /// Converts a [`Wtxid`] hash to a leaf node of the tree.
     #[inline]
-    pub fn from_leaf(leaf: Wtxid) -> Self {
-        MerkleNode::from_leaf(leaf)
-    }
+    pub fn from_leaf(leaf: Wtxid) -> Self { MerkleNode::from_leaf(leaf) }
 
     /// Combines two nodes to get a single node. The final node of a tree is called the "root".
     #[inline]
     #[must_use]
-    pub fn combine(&self, other: &Self) -> Self {
-        MerkleNode::combine(self, other)
-    }
+    pub fn combine(&self, other: &Self) -> Self { MerkleNode::combine(self, other) }
 
     /// Computes the Merkle root from an iterator of leaves.
     ///
@@ -101,9 +97,7 @@ pub struct WitnessMerkleNodeDecoderError(encoding::UnexpectedEofError);
 
 impl From<Infallible> for WitnessMerkleNodeDecoderError {
     #[inline]
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for WitnessMerkleNodeDecoderError {
@@ -116,9 +110,7 @@ impl fmt::Display for WitnessMerkleNodeDecoderError {
 #[cfg(feature = "std")]
 impl std::error::Error for WitnessMerkleNodeDecoderError {
     #[inline]
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.0)
-    }
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
 }
 
 #[cfg(test)]

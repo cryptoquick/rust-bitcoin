@@ -85,9 +85,7 @@ impl<T> SliceExt for [T] {
 
     #[cfg(creusot)]
     #[logic(open, inline)]
-    fn view2(self) -> Seq<Self::Item> {
-        <Self as View>::view(self)
-    }
+    fn view2(self) -> Seq<Self::Item> { <Self as View>::view(self) }
 
     // Sadly, creusot doesn't support pointer casts yet, so we can't prove this
     #[cfg_attr(creusot, trusted)]

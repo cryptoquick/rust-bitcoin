@@ -121,9 +121,7 @@ pub enum RedeemScriptError {
 #[cfg(feature = "alloc")]
 impl From<Infallible> for RedeemScriptError {
     #[inline]
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 #[cfg(feature = "alloc")]
@@ -162,17 +160,13 @@ pub struct RedeemScriptSizeError {
 impl RedeemScriptSizeError {
     /// Returns the invalid redeem script size.
     #[inline]
-    pub fn invalid_size(&self) -> usize {
-        self.size
-    }
+    pub fn invalid_size(&self) -> usize { self.size }
 }
 
 #[cfg(feature = "alloc")]
 impl From<Infallible> for RedeemScriptSizeError {
     #[inline]
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 #[cfg(feature = "alloc")]

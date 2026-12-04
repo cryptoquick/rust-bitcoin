@@ -72,9 +72,7 @@ impl From<&Params> for AddressParams {
 }
 
 impl From<Params> for AddressParams {
-    fn from(params: Params) -> Self {
-        Self::from(&params)
-    }
+    fn from(params: Params) -> Self { Self::from(&params) }
 }
 
 /// Error code for the address module.

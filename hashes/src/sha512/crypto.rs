@@ -9,27 +9,15 @@ use internals::slice::SliceExt;
 use super::{HashEngine, BLOCK_SIZE};
 
 #[allow(non_snake_case)]
-fn Ch(x: u64, y: u64, z: u64) -> u64 {
-    z ^ (x & (y ^ z))
-}
+fn Ch(x: u64, y: u64, z: u64) -> u64 { z ^ (x & (y ^ z)) }
 #[allow(non_snake_case)]
-fn Maj(x: u64, y: u64, z: u64) -> u64 {
-    (x & y) | (z & (x | y))
-}
+fn Maj(x: u64, y: u64, z: u64) -> u64 { (x & y) | (z & (x | y)) }
 #[allow(non_snake_case)]
-fn Sigma0(x: u64) -> u64 {
-    x.rotate_left(36) ^ x.rotate_left(30) ^ x.rotate_left(25)
-}
+fn Sigma0(x: u64) -> u64 { x.rotate_left(36) ^ x.rotate_left(30) ^ x.rotate_left(25) }
 #[allow(non_snake_case)]
-fn Sigma1(x: u64) -> u64 {
-    x.rotate_left(50) ^ x.rotate_left(46) ^ x.rotate_left(23)
-}
-fn sigma0(x: u64) -> u64 {
-    x.rotate_left(63) ^ x.rotate_left(56) ^ (x >> 7)
-}
-fn sigma1(x: u64) -> u64 {
-    x.rotate_left(45) ^ x.rotate_left(3) ^ (x >> 6)
-}
+fn Sigma1(x: u64) -> u64 { x.rotate_left(50) ^ x.rotate_left(46) ^ x.rotate_left(23) }
+fn sigma0(x: u64) -> u64 { x.rotate_left(63) ^ x.rotate_left(56) ^ (x >> 7) }
+fn sigma1(x: u64) -> u64 { x.rotate_left(45) ^ x.rotate_left(3) ^ (x >> 6) }
 
 #[cfg(feature = "small-hash")]
 #[macro_use]

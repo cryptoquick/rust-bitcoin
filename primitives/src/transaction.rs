@@ -271,9 +271,7 @@ impl Transaction {
 #[cfg(feature = "alloc")]
 impl cmp::PartialOrd for Transaction {
     #[inline]
-    fn partial_cmp(&self, other: &Self) -> Option<cmp::Ordering> {
-        Some(self.cmp(other))
-    }
+    fn partial_cmp(&self, other: &Self) -> Option<cmp::Ordering> { Some(self.cmp(other)) }
 }
 
 #[cfg(feature = "alloc")]
@@ -293,9 +291,7 @@ impl core::str::FromStr for Transaction {
     type Err = FromHexError<TransactionDecoderError>;
 
     #[inline]
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        encoding::decode_from_hex(s)
-    }
+    fn from_str(s: &str) -> Result<Self, Self::Err> { encoding::decode_from_hex(s) }
 }
 
 #[cfg(feature = "alloc")]
@@ -328,33 +324,25 @@ impl fmt::UpperHex for Transaction {
 #[cfg(feature = "alloc")]
 impl From<Transaction> for Txid {
     #[inline]
-    fn from(tx: Transaction) -> Self {
-        tx.compute_txid()
-    }
+    fn from(tx: Transaction) -> Self { tx.compute_txid() }
 }
 
 #[cfg(feature = "alloc")]
 impl From<&Transaction> for Txid {
     #[inline]
-    fn from(tx: &Transaction) -> Self {
-        tx.compute_txid()
-    }
+    fn from(tx: &Transaction) -> Self { tx.compute_txid() }
 }
 
 #[cfg(feature = "alloc")]
 impl From<Transaction> for Wtxid {
     #[inline]
-    fn from(tx: Transaction) -> Self {
-        tx.compute_wtxid()
-    }
+    fn from(tx: Transaction) -> Self { tx.compute_wtxid() }
 }
 
 #[cfg(feature = "alloc")]
 impl From<&Transaction> for Wtxid {
     #[inline]
-    fn from(tx: &Transaction) -> Self {
-        tx.compute_wtxid()
-    }
+    fn from(tx: &Transaction) -> Self { tx.compute_wtxid() }
 }
 
 /// Trait that abstracts over a transaction identifier i.e., [`Txid`] and [`Wtxid`].
@@ -547,9 +535,7 @@ impl TransactionDecoder {
 #[cfg(feature = "alloc")]
 impl Default for TransactionDecoder {
     #[inline]
-    fn default() -> Self {
-        Self::new()
-    }
+    fn default() -> Self { Self::new() }
 }
 
 #[cfg(feature = "alloc")]
@@ -578,11 +564,10 @@ impl encoding::Decoder for TransactionDecoder {
                         return Ok(DecoderStatus::NeedsMore);
                     }
                 }
-                State::SegwitFlag(_) => {
+                State::SegwitFlag(_) =>
                     if bytes.is_empty() {
                         return Ok(DecoderStatus::NeedsMore);
-                    }
-                }
+                    },
                 State::Outputs(_, _, _, decoder) => {
                     if decoder.push_bytes(bytes).map_err(Inner::Outputs).map_err(E)?.needs_more() {
                         return Ok(DecoderStatus::NeedsMore);
@@ -1332,15 +1317,11 @@ impl Version {
     ///
     /// This can accept both standard and non-standard versions.
     #[inline]
-    pub const fn maybe_non_standard(version: u32) -> Self {
-        Self(version)
-    }
+    pub const fn maybe_non_standard(version: u32) -> Self { Self(version) }
 
     /// Returns the inner `u32` value of this [`Version`].
     #[inline]
-    pub const fn to_u32(self) -> u32 {
-        self.0
-    }
+    pub const fn to_u32(self) -> u32 { self.0 }
 
     /// Returns `true` if this transaction version number is considered standard.
     ///
@@ -1356,44 +1337,32 @@ impl Version {
 
 impl fmt::Display for Version {
     #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.0, f)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { fmt::Display::fmt(&self.0, f) }
 }
 
 impl fmt::LowerHex for Version {
     #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        fmt::LowerHex::fmt(&self.0, f)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::LowerHex::fmt(&self.0, f) }
 }
 
 impl fmt::UpperHex for Version {
     #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        fmt::UpperHex::fmt(&self.0, f)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::UpperHex::fmt(&self.0, f) }
 }
 
 impl fmt::Octal for Version {
     #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        fmt::Octal::fmt(&self.0, f)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::Octal::fmt(&self.0, f) }
 }
 
 impl fmt::Binary for Version {
     #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        fmt::Binary::fmt(&self.0, f)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::Binary::fmt(&self.0, f) }
 }
 
 impl From<Version> for u32 {
     #[inline]
-    fn from(version: Version) -> Self {
-        version.0
-    }
+    fn from(version: Version) -> Self { version.0 }
 }
 
 #[cfg(feature = "serde")]
@@ -1516,9 +1485,7 @@ pub mod error {
     #[cfg(feature = "alloc")]
     impl From<Infallible> for TransactionDecoderError {
         #[inline]
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     #[cfg(feature = "alloc")]
@@ -1600,9 +1567,7 @@ pub mod error {
     #[cfg(feature = "alloc")]
     impl From<Infallible> for TxInDecoderError {
         #[inline]
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     #[cfg(feature = "alloc")]
@@ -1617,9 +1582,7 @@ pub mod error {
     #[cfg(feature = "std")]
     impl std::error::Error for TxInDecoderError {
         #[inline]
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            Some(&self.0)
-        }
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
     }
 
     /// An error consensus decoding a [`TxOut`].
@@ -1632,9 +1595,7 @@ pub mod error {
     #[cfg(feature = "alloc")]
     impl From<Infallible> for TxOutDecoderError {
         #[inline]
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     #[cfg(feature = "alloc")]
@@ -1648,9 +1609,7 @@ pub mod error {
     #[cfg(feature = "std")]
     impl std::error::Error for TxOutDecoderError {
         #[inline]
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            Some(&self.0)
-        }
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
     }
 
     /// An error consensus decoding an [`OutPoint`].
@@ -1659,9 +1618,7 @@ pub mod error {
 
     impl From<Infallible> for OutPointDecoderError {
         #[inline]
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl core::fmt::Display for OutPointDecoderError {
@@ -1674,9 +1631,7 @@ pub mod error {
     #[cfg(feature = "std")]
     impl std::error::Error for OutPointDecoderError {
         #[inline]
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            Some(&self.0)
-        }
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
     }
 
     /// An error in parsing an [`OutPoint`].
@@ -1702,9 +1657,7 @@ pub mod error {
     #[cfg(feature = "hex")]
     impl From<Infallible> for ParseOutPointError {
         #[inline]
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     #[cfg(feature = "alloc")]
@@ -1743,9 +1696,7 @@ pub mod error {
 
     impl From<Infallible> for VersionDecoderError {
         #[inline]
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for VersionDecoderError {
@@ -1758,9 +1709,7 @@ pub mod error {
     #[cfg(feature = "std")]
     impl std::error::Error for VersionDecoderError {
         #[inline]
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            Some(&self.0)
-        }
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
     }
 }
 
@@ -2285,9 +2234,7 @@ mod tests {
     }
 
     #[cfg(feature = "alloc")]
-    fn tx_out() -> TxOut {
-        TxOut { amount: Amount::ONE_SAT, script_pubkey: tc_script_pubkey() }
-    }
+    fn tx_out() -> TxOut { TxOut { amount: Amount::ONE_SAT, script_pubkey: tc_script_pubkey() } }
 
     #[cfg(any(feature = "hex", feature = "serde"))]
     fn segwit_tx_in() -> TxIn {
@@ -2308,9 +2255,7 @@ mod tests {
     }
 
     #[cfg(any(feature = "hex", feature = "serde"))]
-    fn tc_script_sig() -> ScriptSigBuf {
-        ScriptSigBuf::from_bytes(TC_SCRIPT_BYTES.to_vec())
-    }
+    fn tc_script_sig() -> ScriptSigBuf { ScriptSigBuf::from_bytes(TC_SCRIPT_BYTES.to_vec()) }
 
     #[test]
     #[cfg(feature = "alloc")]

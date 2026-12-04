@@ -166,9 +166,7 @@ fn calculate_root_batched(mut nodes: Vec<[u8; 32]>) -> Option<[u8; 32]> {
 impl MerkleNode for TxMerkleNode {
     type Leaf = Txid;
     #[inline]
-    fn from_leaf(leaf: Self::Leaf) -> Self {
-        Self::from_byte_array(leaf.to_byte_array())
-    }
+    fn from_leaf(leaf: Self::Leaf) -> Self { Self::from_byte_array(leaf.to_byte_array()) }
 
     #[inline]
     fn combine(&self, other: &Self) -> Self {
@@ -188,9 +186,7 @@ impl MerkleNode for TxMerkleNode {
 impl MerkleNode for WitnessMerkleNode {
     type Leaf = Wtxid;
     #[inline]
-    fn from_leaf(leaf: Self::Leaf) -> Self {
-        Self::from_byte_array(leaf.to_byte_array())
-    }
+    fn from_leaf(leaf: Self::Leaf) -> Self { Self::from_byte_array(leaf.to_byte_array()) }
 
     #[inline]
     fn combine(&self, other: &Self) -> Self {
@@ -353,9 +349,7 @@ mod tests {
     struct TestLeaf([u8; 32]);
 
     impl AsRef<[u8]> for TestLeaf {
-        fn as_ref(&self) -> &[u8] {
-            &self.0
-        }
+        fn as_ref(&self) -> &[u8] { &self.0 }
     }
 
     impl crate::transaction::TxIdentifier for TestLeaf {}
@@ -366,9 +360,7 @@ mod tests {
     impl super::MerkleNode for TestNode {
         type Leaf = TestLeaf;
 
-        fn from_leaf(leaf: Self::Leaf) -> Self {
-            Self(leaf.0)
-        }
+        fn from_leaf(leaf: Self::Leaf) -> Self { Self(leaf.0) }
 
         fn combine(&self, other: &Self) -> Self {
             let mut engine = hashes::sha256d::Hash::engine();
@@ -390,44 +382,28 @@ mod tests {
     }
 
     #[test]
-    fn calculate_root_empty() {
-        assert_roots_match(&[]);
-    }
+    fn calculate_root_empty() { assert_roots_match(&[]); }
 
     #[test]
-    fn calculate_root_single_leaf() {
-        assert_roots_match(&[1]);
-    }
+    fn calculate_root_single_leaf() { assert_roots_match(&[1]); }
 
     #[test]
-    fn calculate_root_two_leaves() {
-        assert_roots_match(&[1, 2]);
-    }
+    fn calculate_root_two_leaves() { assert_roots_match(&[1, 2]); }
 
     #[test]
-    fn calculate_root_duplicate_leaves() {
-        assert_roots_match(&[3, 3]);
-    }
+    fn calculate_root_duplicate_leaves() { assert_roots_match(&[3, 3]); }
 
     #[test]
-    fn calculate_root_four_leaves() {
-        assert_roots_match(&[1, 2, 3, 4]);
-    }
+    fn calculate_root_four_leaves() { assert_roots_match(&[1, 2, 3, 4]); }
 
     #[test]
-    fn calculate_root_three_leaves_unbalanced() {
-        assert_roots_match(&[1, 2, 3]);
-    }
+    fn calculate_root_three_leaves_unbalanced() { assert_roots_match(&[1, 2, 3]); }
 
     #[test]
-    fn calculate_root_five_leaves_unbalanced() {
-        assert_roots_match(&[1, 2, 3, 4, 5]);
-    }
+    fn calculate_root_five_leaves_unbalanced() { assert_roots_match(&[1, 2, 3, 4, 5]); }
 
     #[test]
-    fn calculate_root_seven_leaves_unbalanced() {
-        assert_roots_match(&[1, 2, 3, 4, 5, 6, 7]);
-    }
+    fn calculate_root_seven_leaves_unbalanced() { assert_roots_match(&[1, 2, 3, 4, 5, 6, 7]); }
 
     #[test]
     fn calculate_root_thirty_two_leaves() {

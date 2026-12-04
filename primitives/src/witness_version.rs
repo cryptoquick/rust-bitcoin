@@ -104,45 +104,33 @@ impl WitnessVersion {
     /// version in Bitcoin script. Thus, there is no function to directly convert witness version
     /// into a byte since the conversion requires context (Bitcoin script or just a version number).
     #[inline]
-    pub fn to_num(self) -> u8 {
-        self as u8
-    }
+    pub fn to_num(self) -> u8 { self as u8 }
 }
 
 /// Prints [`WitnessVersion`] number (from 0 to 16) as integer, without any prefix or suffix.
 impl fmt::Display for WitnessVersion {
     #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", *self as u8)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{}", *self as u8) }
 }
 
 impl fmt::LowerHex for WitnessVersion {
     #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        fmt::LowerHex::fmt(&self.to_num(), f)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::LowerHex::fmt(&self.to_num(), f) }
 }
 
 impl fmt::UpperHex for WitnessVersion {
     #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        fmt::UpperHex::fmt(&self.to_num(), f)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::UpperHex::fmt(&self.to_num(), f) }
 }
 
 impl fmt::Octal for WitnessVersion {
     #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        fmt::Octal::fmt(&self.to_num(), f)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::Octal::fmt(&self.to_num(), f) }
 }
 
 impl fmt::Binary for WitnessVersion {
     #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        fmt::Binary::fmt(&self.to_num(), f)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::Binary::fmt(&self.to_num(), f) }
 }
 
 impl FromStr for WitnessVersion {
@@ -191,9 +179,8 @@ impl TryFrom<Opcode> for WitnessVersion {
     fn try_from(opcode: Opcode) -> Result<Self, Self::Error> {
         match opcode.to_u8() {
             0 => Ok(Self::V0),
-            version if version >= OP_1.to_u8() && version <= OP_16.to_u8() => {
-                Self::try_from(version - OP_1.to_u8() + 1)
-            }
+            version if version >= OP_1.to_u8() && version <= OP_16.to_u8() =>
+                Self::try_from(version - OP_1.to_u8() + 1),
             invalid => Err(InvalidWitnessVersionError { invalid }),
         }
     }
@@ -261,9 +248,7 @@ pub mod error {
 
     impl From<Infallible> for ParseWitnessVersionError {
         #[inline]
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for ParseWitnessVersionError {
@@ -299,16 +284,12 @@ pub mod error {
     impl InvalidWitnessVersionError {
         /// Returns the invalid non-witness version integer.
         #[inline]
-        pub fn invalid_version(&self) -> u8 {
-            self.invalid
-        }
+        pub fn invalid_version(&self) -> u8 { self.invalid }
     }
 
     impl From<Infallible> for InvalidWitnessVersionError {
         #[inline]
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for InvalidWitnessVersionError {

@@ -64,9 +64,7 @@ impl Hash {
 
     /// Iterates the SHA256 algorithm to turn a SHA256 hash into a `SHA256d` hash.
     #[must_use]
-    pub fn hash_again(&self) -> sha256d::Hash {
-        sha256d::Hash::from_byte_array(hash(&self.0).0)
-    }
+    pub fn hash_again(&self) -> sha256d::Hash { sha256d::Hash::from_byte_array(hash(&self.0).0) }
 
     /// Computes hash from `bytes` in `const` context.
     ///
@@ -102,9 +100,7 @@ impl HashEngine {
     /// Constructs a new [`HashEngine`] from a [`Midstate`].
     ///
     /// Please see docs on [`Midstate`] before using this function.
-    pub fn from_midstate(midstate: Midstate) -> Self {
-        midstate.to_engine()
-    }
+    pub fn from_midstate(midstate: Midstate) -> Self { midstate.to_engine() }
 
     /// Returns `true` if the midstate can be extracted from this engine.
     ///
@@ -112,9 +108,7 @@ impl HashEngine {
     /// the hash engine is a multiple of 64. See caveat on [`Self::midstate`].
     ///
     /// Please see docs on [`Midstate`] before using this function.
-    pub const fn can_extract_midstate(&self) -> bool {
-        self.bytes_hashed % 64 == 0
-    }
+    pub const fn can_extract_midstate(&self) -> bool { self.bytes_hashed % 64 == 0 }
 
     /// Outputs the midstate of the hash engine.
     ///
@@ -167,22 +161,16 @@ impl HashEngine {
 }
 
 impl Default for HashEngine {
-    fn default() -> Self {
-        Self::new()
-    }
+    fn default() -> Self { Self::new() }
 }
 
 impl crate::HashEngine for HashEngine {
     type Hash = Hash;
     const BLOCK_SIZE: usize = 64;
 
-    fn n_bytes_hashed(&self) -> u64 {
-        self.bytes_hashed
-    }
+    fn n_bytes_hashed(&self) -> u64 { self.bytes_hashed }
     crate::internal_macros::impl_engine_input!();
-    fn finalize(self) -> Self::Hash {
-        Hash::from_engine(self)
-    }
+    fn finalize(self) -> Self::Hash { Hash::from_engine(self) }
 }
 
 /// Unfinalized output of the SHA256 hash function.
@@ -236,14 +224,10 @@ impl Midstate {
     }
 
     /// Deconstructs the [`Midstate`], returning the underlying byte array and number of bytes hashed.
-    pub const fn as_parts(&self) -> (&[u8; 32], u64) {
-        (&self.bytes, self.bytes_hashed)
-    }
+    pub const fn as_parts(&self) -> (&[u8; 32], u64) { (&self.bytes, self.bytes_hashed) }
 
     /// Deconstructs the [`Midstate`], returning the underlying byte array and number of bytes hashed.
-    pub const fn to_parts(self) -> ([u8; 32], u64) {
-        (self.bytes, self.bytes_hashed)
-    }
+    pub const fn to_parts(self) -> ([u8; 32], u64) { (self.bytes, self.bytes_hashed) }
 
     /// Constructs a new [`HashEngine`] from this [`Midstate`].
     pub fn to_engine(self) -> HashEngine {
@@ -314,9 +298,7 @@ impl fmt::Debug for Midstate {
             bytes: &'a [u8; 32],
         }
         impl fmt::Debug for Encoder<'_> {
-            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                crate::debug_hex(self.bytes, f)
-            }
+            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { crate::debug_hex(self.bytes, f) }
         }
 
         f.debug_struct("Midstate")
@@ -327,9 +309,7 @@ impl fmt::Debug for Midstate {
 }
 
 impl convert::AsRef<[u8]> for Midstate {
-    fn as_ref(&self) -> &[u8] {
-        &self.bytes
-    }
+    fn as_ref(&self) -> &[u8] { &self.bytes }
 }
 
 /// Error types for the SHA256 hash.
@@ -354,9 +334,7 @@ pub mod error {
     impl MidstateError {
         /// Returns block-aligned midstate.
         #[inline]
-        pub const fn midstate(&self) -> &Midstate {
-            &self.block_aligned_midstate
-        }
+        pub const fn midstate(&self) -> &Midstate { &self.block_aligned_midstate }
 
         /// returns the unprocessed bytes remaining in the buffer.
         #[inline]
@@ -366,9 +344,7 @@ pub mod error {
     }
 
     impl From<Infallible> for MidstateError {
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for MidstateError {

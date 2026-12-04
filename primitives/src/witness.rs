@@ -178,15 +178,11 @@ impl Witness {
 
     /// Convenience method to create an array of byte-arrays from this witness.
     #[inline]
-    pub fn to_vec(&self) -> Vec<Vec<u8>> {
-        self.iter().map(<[u8]>::to_vec).collect()
-    }
+    pub fn to_vec(&self) -> Vec<Vec<u8>> { self.iter().map(<[u8]>::to_vec).collect() }
 
     /// Returns `true` if the witness contains no element.
     #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.witness_elements == 0
-    }
+    pub fn is_empty(&self) -> bool { self.witness_elements == 0 }
 
     /// Returns an iterator over the witness elements.
     #[must_use = "iterators are lazy and do nothing unless consumed"]
@@ -197,9 +193,7 @@ impl Witness {
 
     /// Returns the number of elements this witness holds.
     #[inline]
-    pub const fn len(&self) -> usize {
-        self.witness_elements
-    }
+    pub const fn len(&self) -> usize { self.witness_elements }
 
     /// Returns the number of bytes this witness contributes to a transaction's total size.
     ///
@@ -284,9 +278,7 @@ impl Witness {
 
     /// Returns the last element in the witness, if any.
     #[inline]
-    pub fn last(&self) -> Option<&[u8]> {
-        self.get_back(0)
-    }
+    pub fn last(&self) -> Option<&[u8]> { self.get_back(0) }
 
     /// Retrieves an element from the end of the witness by its reverse index.
     ///
@@ -449,9 +441,7 @@ impl WitnessDecoder {
 
 impl Default for WitnessDecoder {
     #[inline]
-    fn default() -> Self {
-        Self::new()
-    }
+    fn default() -> Self { Self::new() }
 }
 
 impl encoding::Decoder for WitnessDecoder {
@@ -634,95 +624,65 @@ impl<T: core::borrow::Borrow<[u8]>> PartialEq<[T]> for Witness {
 }
 
 impl<T: core::borrow::Borrow<[u8]>> PartialEq<&[T]> for Witness {
-    fn eq(&self, rhs: &&[T]) -> bool {
-        *self == **rhs
-    }
+    fn eq(&self, rhs: &&[T]) -> bool { *self == **rhs }
 }
 
 impl<T: core::borrow::Borrow<[u8]>> PartialEq<Witness> for [T] {
-    fn eq(&self, rhs: &Witness) -> bool {
-        *rhs == *self
-    }
+    fn eq(&self, rhs: &Witness) -> bool { *rhs == *self }
 }
 
 impl<T: core::borrow::Borrow<[u8]>> PartialEq<Witness> for &[T] {
-    fn eq(&self, rhs: &Witness) -> bool {
-        *rhs == **self
-    }
+    fn eq(&self, rhs: &Witness) -> bool { *rhs == **self }
 }
 
 impl<const N: usize, T: core::borrow::Borrow<[u8]>> PartialEq<[T; N]> for Witness {
-    fn eq(&self, rhs: &[T; N]) -> bool {
-        *self == *rhs.as_slice()
-    }
+    fn eq(&self, rhs: &[T; N]) -> bool { *self == *rhs.as_slice() }
 }
 
 impl<const N: usize, T: core::borrow::Borrow<[u8]>> PartialEq<&[T; N]> for Witness {
-    fn eq(&self, rhs: &&[T; N]) -> bool {
-        *self == *rhs.as_slice()
-    }
+    fn eq(&self, rhs: &&[T; N]) -> bool { *self == *rhs.as_slice() }
 }
 
 impl<const N: usize, T: core::borrow::Borrow<[u8]>> PartialEq<Witness> for [T; N] {
-    fn eq(&self, rhs: &Witness) -> bool {
-        *rhs == *self
-    }
+    fn eq(&self, rhs: &Witness) -> bool { *rhs == *self }
 }
 
 impl<const N: usize, T: core::borrow::Borrow<[u8]>> PartialEq<Witness> for &[T; N] {
-    fn eq(&self, rhs: &Witness) -> bool {
-        *rhs == **self
-    }
+    fn eq(&self, rhs: &Witness) -> bool { *rhs == **self }
 }
 
 impl<T: core::borrow::Borrow<[u8]>> PartialEq<Vec<T>> for Witness {
-    fn eq(&self, rhs: &Vec<T>) -> bool {
-        *self == **rhs
-    }
+    fn eq(&self, rhs: &Vec<T>) -> bool { *self == **rhs }
 }
 
 impl<T: core::borrow::Borrow<[u8]>> PartialEq<Witness> for Vec<T> {
-    fn eq(&self, rhs: &Witness) -> bool {
-        *rhs == *self
-    }
+    fn eq(&self, rhs: &Witness) -> bool { *rhs == *self }
 }
 
 impl<T: core::borrow::Borrow<[u8]>> PartialEq<Box<[T]>> for Witness {
-    fn eq(&self, rhs: &Box<[T]>) -> bool {
-        *self == **rhs
-    }
+    fn eq(&self, rhs: &Box<[T]>) -> bool { *self == **rhs }
 }
 
 impl<T: core::borrow::Borrow<[u8]>> PartialEq<Witness> for Box<[T]> {
-    fn eq(&self, rhs: &Witness) -> bool {
-        *rhs == *self
-    }
+    fn eq(&self, rhs: &Witness) -> bool { *rhs == *self }
 }
 
 impl<T: core::borrow::Borrow<[u8]>> PartialEq<alloc::rc::Rc<[T]>> for Witness {
-    fn eq(&self, rhs: &alloc::rc::Rc<[T]>) -> bool {
-        *self == **rhs
-    }
+    fn eq(&self, rhs: &alloc::rc::Rc<[T]>) -> bool { *self == **rhs }
 }
 
 impl<T: core::borrow::Borrow<[u8]>> PartialEq<Witness> for alloc::rc::Rc<[T]> {
-    fn eq(&self, rhs: &Witness) -> bool {
-        *rhs == *self
-    }
+    fn eq(&self, rhs: &Witness) -> bool { *rhs == *self }
 }
 
 #[cfg(target_has_atomic = "ptr")]
 impl<T: core::borrow::Borrow<[u8]>> PartialEq<alloc::sync::Arc<[T]>> for Witness {
-    fn eq(&self, rhs: &alloc::sync::Arc<[T]>) -> bool {
-        *self == **rhs
-    }
+    fn eq(&self, rhs: &alloc::sync::Arc<[T]>) -> bool { *self == **rhs }
 }
 
 #[cfg(target_has_atomic = "ptr")]
 impl<T: core::borrow::Borrow<[u8]>> PartialEq<Witness> for alloc::sync::Arc<[T]> {
-    fn eq(&self, rhs: &Witness) -> bool {
-        *rhs == *self
-    }
+    fn eq(&self, rhs: &Witness) -> bool { *rhs == *self }
 }
 
 /// Debug implementation that displays the witness as a structured output containing:
@@ -787,9 +747,7 @@ impl Index<usize> for Witness {
 
     #[track_caller]
     #[inline]
-    fn index(&self, index: usize) -> &Self::Output {
-        self.get(index).expect("out of bounds")
-    }
+    fn index(&self, index: usize) -> &Self::Output { self.get(index).expect("out of bounds") }
 }
 
 impl<'a> Iterator for Iter<'a> {
@@ -819,9 +777,7 @@ impl<'a> IntoIterator for &'a Witness {
     type Item = &'a [u8];
 
     #[inline]
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
+    fn into_iter(self) -> Self::IntoIter { self.iter() }
 }
 
 impl<T: AsRef<[u8]>> FromIterator<T> for Witness {
@@ -904,93 +860,67 @@ impl<'de> serde::Deserialize<'de> for Witness {
 
 impl From<Vec<Vec<u8>>> for Witness {
     #[inline]
-    fn from(vec: Vec<Vec<u8>>) -> Self {
-        Self::from_slice(&vec)
-    }
+    fn from(vec: Vec<Vec<u8>>) -> Self { Self::from_slice(&vec) }
 }
 
 impl From<&[&[u8]]> for Witness {
     #[inline]
-    fn from(slice: &[&[u8]]) -> Self {
-        Self::from_slice(slice)
-    }
+    fn from(slice: &[&[u8]]) -> Self { Self::from_slice(slice) }
 }
 
 impl From<&[Vec<u8>]> for Witness {
     #[inline]
-    fn from(slice: &[Vec<u8>]) -> Self {
-        Self::from_slice(slice)
-    }
+    fn from(slice: &[Vec<u8>]) -> Self { Self::from_slice(slice) }
 }
 
 impl From<Vec<&[u8]>> for Witness {
     #[inline]
-    fn from(vec: Vec<&[u8]>) -> Self {
-        Self::from_slice(&vec)
-    }
+    fn from(vec: Vec<&[u8]>) -> Self { Self::from_slice(&vec) }
 }
 
 impl<const N: usize> From<[&[u8]; N]> for Witness {
     #[inline]
-    fn from(arr: [&[u8]; N]) -> Self {
-        Self::from_slice(&arr)
-    }
+    fn from(arr: [&[u8]; N]) -> Self { Self::from_slice(&arr) }
 }
 
 impl<const N: usize> From<&[&[u8]; N]> for Witness {
     #[inline]
-    fn from(arr: &[&[u8]; N]) -> Self {
-        Self::from_slice(arr)
-    }
+    fn from(arr: &[&[u8]; N]) -> Self { Self::from_slice(arr) }
 }
 
 impl<const N: usize> From<&[[u8; N]]> for Witness {
     #[inline]
-    fn from(slice: &[[u8; N]]) -> Self {
-        Self::from_slice(slice)
-    }
+    fn from(slice: &[[u8; N]]) -> Self { Self::from_slice(slice) }
 }
 
 impl<const N: usize> From<&[&[u8; N]]> for Witness {
     #[inline]
-    fn from(slice: &[&[u8; N]]) -> Self {
-        Self::from_slice(slice)
-    }
+    fn from(slice: &[&[u8; N]]) -> Self { Self::from_slice(slice) }
 }
 
 impl<const N: usize, const M: usize> From<[[u8; M]; N]> for Witness {
     #[inline]
-    fn from(slice: [[u8; M]; N]) -> Self {
-        Self::from_slice(&slice)
-    }
+    fn from(slice: [[u8; M]; N]) -> Self { Self::from_slice(&slice) }
 }
 
 impl<const N: usize, const M: usize> From<&[[u8; M]; N]> for Witness {
     #[inline]
-    fn from(slice: &[[u8; M]; N]) -> Self {
-        Self::from_slice(slice)
-    }
+    fn from(slice: &[[u8; M]; N]) -> Self { Self::from_slice(slice) }
 }
 
 impl<const N: usize, const M: usize> From<[&[u8; M]; N]> for Witness {
     #[inline]
-    fn from(slice: [&[u8; M]; N]) -> Self {
-        Self::from_slice(&slice)
-    }
+    fn from(slice: [&[u8; M]; N]) -> Self { Self::from_slice(&slice) }
 }
 
 impl<const N: usize, const M: usize> From<&[&[u8; M]; N]> for Witness {
     #[inline]
-    fn from(slice: &[&[u8; M]; N]) -> Self {
-        Self::from_slice(slice)
-    }
+    fn from(slice: &[&[u8; M]; N]) -> Self { Self::from_slice(slice) }
 }
 
 impl Default for Witness {
     #[inline]
-    fn default() -> Self {
-        Self::new()
-    }
+    fn default() -> Self { Self::new() }
 }
 
 #[cfg(feature = "arbitrary")]
@@ -1086,9 +1016,7 @@ fn decode_unchecked(slice: &mut &[u8]) -> u64 {
 struct WrapDebug<F: Fn(&mut fmt::Formatter) -> fmt::Result>(pub F);
 
 impl<F: Fn(&mut fmt::Formatter) -> fmt::Result> fmt::Debug for WrapDebug<F> {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        (self.0)(f)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { (self.0)(f) }
 }
 
 /// Serializes a byte slice using the `hex` crate.
@@ -1133,9 +1061,7 @@ pub mod error {
 
     impl From<Infallible> for WitnessDecoderError {
         #[inline]
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for WitnessDecoderError {
@@ -1181,9 +1107,7 @@ pub mod error {
 
     impl From<Infallible> for UnexpectedEofError {
         #[inline]
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for UnexpectedEofError {
@@ -1215,9 +1139,7 @@ mod tests {
     use super::*;
 
     // A witness with a single element that is empty (zero length).
-    fn single_empty_element() -> Witness {
-        Witness::from([[0u8; 0]])
-    }
+    fn single_empty_element() -> Witness { Witness::from([[0u8; 0]]) }
 
     #[test]
     fn witness_single_empty_element() {
@@ -1510,9 +1432,7 @@ mod tests {
             ) -> Result<Option<T::Value>, Error> {
                 Ok(None)
             }
-            fn size_hint(&self) -> Option<usize> {
-                Some(usize::MAX)
-            }
+            fn size_hint(&self) -> Option<usize> { Some(usize::MAX) }
         }
 
         let witness: Witness =

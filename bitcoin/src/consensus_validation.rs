@@ -254,8 +254,9 @@ pub mod error {
     impl fmt::Display for TxVerifyError {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
-                Self::ScriptVerification(ref e) =>
-                    write_err!(f, "bitcoinconsensus verification failed"; e),
+                Self::ScriptVerification(ref e) => {
+                    write_err!(f, "bitcoinconsensus verification failed"; e)
+                }
                 Self::UnknownSpentOutput(ref p) => write!(f, "unknown spent output: {}", p),
             }
         }

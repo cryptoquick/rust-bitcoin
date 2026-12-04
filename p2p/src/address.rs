@@ -739,13 +739,15 @@ pub mod error {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
                 Self::Decoder(d) => write_err!(f, "addrv2 error"; d),
-                Self::InvalidAddressLength { expected, got } =>
-                    write!(f, "invalid length. expected {}, got {}", expected, got),
+                Self::InvalidAddressLength { expected, got } => {
+                    write!(f, "invalid length. expected {}, got {}", expected, got)
+                }
                 Self::NotCjdns => write!(f, "CJDNS address must start with a reserved byte."),
                 Self::WrappedOnionCat => write!(f, "OnionCat address sent as IPv6 is invalid."),
                 Self::WrappedIpv4 => write!(f, "wrapped IPv4 sent as IPv6 is invalid."),
-                Self::InternalInIpv6 =>
-                    write!(f, "internal-in-IPv6 address sent as IPv6 is invalid."),
+                Self::InternalInIpv6 => {
+                    write!(f, "internal-in-IPv6 address sent as IPv6 is invalid.")
+                }
             }
         }
     }
@@ -813,8 +815,9 @@ pub mod error {
                 Self::TorV3 => write!(f, "Tor v3 addresses cannot be converted to IP addresses"),
                 Self::I2p => write!(f, "I2P addresses cannot be converted to IP addresses"),
                 Self::Cjdns => write!(f, "CJDNS addresses cannot be converted to IP addresses"),
-                Self::Unknown =>
-                    write!(f, "unknown address type cannot be converted to IP addresses"),
+                Self::Unknown => {
+                    write!(f, "unknown address type cannot be converted to IP addresses")
+                }
             }
         }
     }

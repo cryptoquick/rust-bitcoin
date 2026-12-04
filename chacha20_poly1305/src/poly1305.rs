@@ -218,13 +218,9 @@ impl Poly1305 {
 
     /// Generates authentication tag.
     #[cfg(chacha20_poly1305_fuzz)]
-    pub fn tag(self) -> [u8; 16] {
-        self.leftovers
-    }
+    pub fn tag(self) -> [u8; 16] { self.leftovers }
 
-    fn r_times_a(&mut self) {
-        self.acc = mul_mod(&self.acc, &self.r);
-    }
+    fn r_times_a(&mut self) { self.acc = mul_mod(&self.acc, &self.r); }
 }
 
 // Multiply two numbers in five 26-bit limbs and reduce modulo 2^130 - 5.

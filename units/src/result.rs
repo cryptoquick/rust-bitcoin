@@ -512,13 +512,16 @@ pub mod error {
         #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self.0 {
-                MathErrorKind::Overflow { op, is_negative: false } =>
-                    write!(f, "failed to {}: the result would be too large", op),
-                MathErrorKind::Overflow { op, is_negative: true } =>
-                    write!(f, "failed to {}: the result would be too small", op),
+                MathErrorKind::Overflow { op, is_negative: false } => {
+                    write!(f, "failed to {}: the result would be too large", op)
+                }
+                MathErrorKind::Overflow { op, is_negative: true } => {
+                    write!(f, "failed to {}: the result would be too small", op)
+                }
                 MathErrorKind::DivByZero => write!(f, "division by zero"),
-                MathErrorKind::RemByZero =>
-                    write!(f, "attempt to compute the remainder of division by zero"),
+                MathErrorKind::RemByZero => {
+                    write!(f, "attempt to compute the remainder of division by zero")
+                }
             }
         }
     }

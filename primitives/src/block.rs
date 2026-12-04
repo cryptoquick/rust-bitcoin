@@ -219,15 +219,11 @@ impl Block<Unchecked> {
 
     /// Decomposes block into its constituent parts.
     #[inline]
-    pub fn into_parts(self) -> (Header, Vec<Transaction>) {
-        (self.header, self.transactions)
-    }
+    pub fn into_parts(self) -> (Header, Vec<Transaction>) { (self.header, self.transactions) }
 
     /// Returns the constituent parts of the block by reference.
     #[inline]
-    pub fn as_parts(&self) -> (&Header, &[Transaction]) {
-        (&self.header, &self.transactions)
-    }
+    pub fn as_parts(&self) -> (&Header, &[Transaction]) { (&self.header, &self.transactions) }
 
     /// Checks a block's coinbase, Merkle root, and witness commitment.
     ///
@@ -437,33 +433,25 @@ impl Block<Unchecked> {
 impl Block<Checked> {
     /// Gets a reference to the block header.
     #[inline]
-    pub fn header(&self) -> &Header {
-        &self.header
-    }
+    pub fn header(&self) -> &Header { &self.header }
 
     /// Gets a reference to the block's list of transactions.
     #[inline]
-    pub fn transactions(&self) -> &[Transaction] {
-        &self.transactions
-    }
+    pub fn transactions(&self) -> &[Transaction] { &self.transactions }
 
     /// Returns the cached witness root if one is present.
     ///
     /// It is assumed that a block will have the witness root calculated and cached as part of the
     /// validation process.
     #[inline]
-    pub fn cached_witness_root(&self) -> Option<WitnessMerkleNode> {
-        self.witness_root
-    }
+    pub fn cached_witness_root(&self) -> Option<WitnessMerkleNode> { self.witness_root }
 }
 
 #[cfg(feature = "alloc")]
 impl<V: Validation> Block<V> {
     /// Returns the block hash.
     #[inline]
-    pub fn block_hash(&self) -> BlockHash {
-        self.header.block_hash()
-    }
+    pub fn block_hash(&self) -> BlockHash { self.header.block_hash() }
 }
 
 #[cfg(feature = "alloc")]
@@ -479,17 +467,13 @@ impl<V: Validation> Eq for Block<V> {}
 #[cfg(feature = "alloc")]
 impl From<Block> for BlockHash {
     #[inline]
-    fn from(block: Block) -> Self {
-        block.block_hash()
-    }
+    fn from(block: Block) -> Self { block.block_hash() }
 }
 
 #[cfg(feature = "alloc")]
 impl From<&Block> for BlockHash {
     #[inline]
-    fn from(block: &Block) -> Self {
-        block.block_hash()
-    }
+    fn from(block: &Block) -> Self { block.block_hash() }
 }
 
 /// Marker that the block passed the checks in [`validate`] or was marked checked with
@@ -551,9 +535,7 @@ where
     type Err = encoding::FromHexError<BlockDecoderError>;
 
     #[inline]
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        encoding::decode_from_hex(s)
-    }
+    fn from_str(s: &str) -> Result<Self, Self::Err> { encoding::decode_from_hex(s) }
 }
 
 #[cfg(feature = "alloc")]
@@ -803,9 +785,7 @@ impl Ord for Header {
 
 impl PartialOrd for Header {
     #[inline]
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) }
 }
 
 #[cfg(feature = "hex")]
@@ -813,9 +793,7 @@ impl core::str::FromStr for Header {
     type Err = encoding::FromHexError<HeaderDecoderError>;
 
     #[inline]
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        encoding::decode_from_hex(s)
-    }
+    fn from_str(s: &str) -> Result<Self, Self::Err> { encoding::decode_from_hex(s) }
 }
 
 #[cfg(feature = "hex")]
@@ -947,16 +925,12 @@ impl HeaderDecoder {
 
 impl From<Header> for BlockHash {
     #[inline]
-    fn from(header: Header) -> Self {
-        header.block_hash()
-    }
+    fn from(header: Header) -> Self { header.block_hash() }
 }
 
 impl From<&Header> for BlockHash {
     #[inline]
-    fn from(header: &Header) -> Self {
-        header.block_hash()
-    }
+    fn from(header: &Header) -> Self { header.block_hash() }
 }
 
 /// Bitcoin block version number.
@@ -997,17 +971,13 @@ impl Version {
     ///
     /// This is the data type used in consensus code in Bitcoin Core.
     #[inline]
-    pub const fn from_consensus(v: i32) -> Self {
-        Self(v)
-    }
+    pub const fn from_consensus(v: i32) -> Self { Self(v) }
 
     /// Returns the inner `i32` value.
     ///
     /// This is the data type used in consensus code in Bitcoin Core.
     #[inline]
-    pub const fn to_consensus(self) -> i32 {
-        self.0
-    }
+    pub const fn to_consensus(self) -> i32 { self.0 }
 
     /// Checks whether the version number is signalling a soft fork at the given bit.
     ///
@@ -1031,44 +1001,32 @@ impl Version {
 
 impl fmt::Display for Version {
     #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.0, f)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { fmt::Display::fmt(&self.0, f) }
 }
 
 impl fmt::LowerHex for Version {
     #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        fmt::LowerHex::fmt(&self.0, f)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::LowerHex::fmt(&self.0, f) }
 }
 
 impl fmt::UpperHex for Version {
     #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        fmt::UpperHex::fmt(&self.0, f)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::UpperHex::fmt(&self.0, f) }
 }
 
 impl fmt::Octal for Version {
     #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        fmt::Octal::fmt(&self.0, f)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::Octal::fmt(&self.0, f) }
 }
 
 impl fmt::Binary for Version {
     #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        fmt::Binary::fmt(&self.0, f)
-    }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::Binary::fmt(&self.0, f) }
 }
 
 impl Default for Version {
     #[inline]
-    fn default() -> Self {
-        Self::NO_SOFT_FORK_SIGNALLING
-    }
+    fn default() -> Self { Self::NO_SOFT_FORK_SIGNALLING }
 }
 
 #[cfg(feature = "serde")]
@@ -1164,9 +1122,7 @@ pub mod error {
     #[cfg(feature = "alloc")]
     impl From<Infallible> for BlockDecoderError {
         #[inline]
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     #[cfg(feature = "alloc")]
@@ -1216,9 +1172,7 @@ pub mod error {
     #[cfg(feature = "alloc")]
     impl From<Infallible> for InvalidBlockError {
         #[inline]
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     #[cfg(feature = "alloc")]
@@ -1275,9 +1229,7 @@ pub mod error {
 
     impl From<Infallible> for HeaderDecoderError {
         #[inline]
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for HeaderDecoderError {
@@ -1317,9 +1269,7 @@ pub mod error {
 
     impl From<Infallible> for VersionDecoderError {
         #[inline]
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for VersionDecoderError {
@@ -1332,9 +1282,7 @@ pub mod error {
     #[cfg(feature = "std")]
     impl std::error::Error for VersionDecoderError {
         #[inline]
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            Some(&self.0)
-        }
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
     }
 }
 

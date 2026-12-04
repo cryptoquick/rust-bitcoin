@@ -52,14 +52,10 @@ pub(crate) struct ExtendedArrayVec<const N: usize> {
 
 impl<const N: usize> ExtendedArrayVec<N> {
     /// Constructs an empty `ExtendedArrayVec`.
-    pub(crate) const fn new() -> Self {
-        Self { len: 0, buf: ArrayBuf::uninit() }
-    }
+    pub(crate) const fn new() -> Self { Self { len: 0, buf: ArrayBuf::uninit() } }
 
     /// Returns the number of bytes in `self`.
-    pub(crate) fn len(&self) -> usize {
-        self.len
-    }
+    pub(crate) fn len(&self) -> usize { self.len }
 
     /// Returns a reference to the initialized bytes.
     pub(crate) fn as_slice(&self) -> &[u8] {

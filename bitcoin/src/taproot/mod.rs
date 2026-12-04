@@ -1284,8 +1284,9 @@ pub mod error {
     impl fmt::Display for TaprootBuilderError {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
-                Self::InvalidMerkleTreeDepth(ref e) =>
-                    write_err!(f, "invalid Merkle tree depth"; e),
+                Self::InvalidMerkleTreeDepth(ref e) => {
+                    write_err!(f, "invalid Merkle tree depth"; e)
+                }
                 Self::NodeNotInDfsOrder => {
                     write!(f, "add_leaf/add_hidden must be called in DFS walk order",)
                 }
@@ -1341,16 +1342,21 @@ pub mod error {
     impl fmt::Display for TaprootError {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
-                Self::InvalidMerkleBranchSize(ref e) =>
-                    write_err!(f, "invalid Merkle branch size"; e),
-                Self::InvalidMerkleTreeDepth(ref e) =>
-                    write_err!(f, "invalid Merkle tree depth"; e),
-                Self::InvalidTaprootLeafVersion(ref e) =>
-                    write_err!(f, "invalid Taproot leaf version"; e),
-                Self::InvalidControlBlockSize(ref e) =>
-                    write_err!(f, "invalid control block size"; e),
-                Self::InvalidControlBlockHex(ref e) =>
-                    write_err!(f, "invalid control block hex"; e),
+                Self::InvalidMerkleBranchSize(ref e) => {
+                    write_err!(f, "invalid Merkle branch size"; e)
+                }
+                Self::InvalidMerkleTreeDepth(ref e) => {
+                    write_err!(f, "invalid Merkle tree depth"; e)
+                }
+                Self::InvalidTaprootLeafVersion(ref e) => {
+                    write_err!(f, "invalid Taproot leaf version"; e)
+                }
+                Self::InvalidControlBlockSize(ref e) => {
+                    write_err!(f, "invalid control block size"; e)
+                }
+                Self::InvalidControlBlockHex(ref e) => {
+                    write_err!(f, "invalid control block hex"; e)
+                }
                 Self::InvalidInternalKey(ref e) => write_err!(f, "invalid internal x-only key"; e),
             }
         }

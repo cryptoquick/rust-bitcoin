@@ -656,17 +656,11 @@ impl<V: NetworkValidation> serde::Serialize for Address<V> {
 /// Methods on [`Address`] that can be called on both `Address<NetworkChecked>` and
 /// `Address<NetworkUnchecked>`.
 impl<V: NetworkValidation> Address<V> {
-    fn from_inner(inner: AddressInner) -> Self {
-        Self(PhantomData, inner)
-    }
+    fn from_inner(inner: AddressInner) -> Self { Self(PhantomData, inner) }
 
-    fn to_inner(self) -> AddressInner {
-        self.1
-    }
+    fn to_inner(self) -> AddressInner { self.1 }
 
-    fn inner(&self) -> &AddressInner {
-        &self.1
-    }
+    fn inner(&self) -> &AddressInner { &self.1 }
 
     /// Returns a reference to the address as if it was unchecked.
     pub fn as_unchecked(&self) -> &Address<NetworkUnchecked> {
@@ -674,9 +668,7 @@ impl<V: NetworkValidation> Address<V> {
     }
 
     /// Marks the network of this address as unchecked.
-    pub fn to_unchecked(self) -> Address<NetworkUnchecked> {
-        Address::from_inner(self.to_inner())
-    }
+    pub fn to_unchecked(self) -> Address<NetworkUnchecked> { Address::from_inner(self.to_inner()) }
 
     /// Marks the network of this address as unchecked.
     #[deprecated(since = "0.33.0", note = "use to_unchecked instead")]
@@ -720,15 +712,12 @@ impl<V: NetworkValidation> Address<V> {
     #[must_use]
     pub fn with_params(&self, params: AddressParams) -> Address {
         let new_inner = match *self.inner() {
-            AddressInner::P2pkh { hash, network: _ } => {
-                AddressInner::P2pkh { hash, network: params.network_kind }
-            }
-            AddressInner::P2sh { hash, network: _ } => {
-                AddressInner::P2sh { hash, network: params.network_kind }
-            }
-            AddressInner::Segwit { program, hrp: _ } => {
-                AddressInner::Segwit { program, hrp: params.hrp }
-            }
+            AddressInner::P2pkh { hash, network: _ } =>
+                AddressInner::P2pkh { hash, network: params.network_kind },
+            AddressInner::P2sh { hash, network: _ } =>
+                AddressInner::P2sh { hash, network: params.network_kind },
+            AddressInner::Segwit { program, hrp: _ } =>
+                AddressInner::Segwit { program, hrp: params.hrp },
         };
         // Fine to return NetworkChecked, as .require_network(network) is infallible.
         Address::from_inner(new_inner)
@@ -885,7 +874,7 @@ impl Address {
         match *self.inner() {
             AddressInner::P2pkh { .. } => Some(AddressType::P2pkh),
             AddressInner::P2sh { .. } => Some(AddressType::P2sh),
-            AddressInner::Segwit { ref program, hrp: _ } => {
+            AddressInner::Segwit { ref program, hrp: _ } =>
                 if program.is_p2wpkh() {
                     Some(AddressType::P2wpkh)
                 } else if program.is_p2wsh() {
@@ -898,8 +887,7 @@ impl Address {
                     Some(AddressType::P2a)
                 } else {
                     None
-                }
-            }
+                },
         }
     }
 
@@ -908,9 +896,8 @@ impl Address {
         match *self.inner() {
             AddressInner::P2pkh { hash, network: _ } => AddressData::P2pkh { pubkey_hash: hash },
             AddressInner::P2sh { hash, network: _ } => AddressData::P2sh { script_hash: hash },
-            AddressInner::Segwit { program, hrp: _ } => {
-                AddressData::Segwit { witness_program: program }
-            }
+            AddressInner::Segwit { program, hrp: _ } =>
+                AddressData::Segwit { witness_program: program },
         }
     }
 
@@ -951,9 +938,7 @@ impl Address {
     /// considered non-standard.
     /// </details>
     ///
-    pub fn is_spend_standard(&self) -> bool {
-        self.address_type().is_some()
-    }
+    pub fn is_spend_standard(&self) -> bool { self.address_type().is_some() }
 
     /// Constructs a new [`Address`] from an output script (`scriptPubkey`).
     ///
@@ -1031,9 +1016,7 @@ impl Address {
     /// # assert_eq!(writer, ADDRESS);
     /// ```
     #[cfg(feature = "alloc")]
-    pub fn to_qr_uri(self) -> String {
-        format!("bitcoin:{:#}", self)
-    }
+    pub fn to_qr_uri(self) -> String { format!("bitcoin:{:#}", self) }
 
     /// Returns `true` if the given pubkey is directly related to the address payload.
     ///
@@ -1065,17 +1048,13 @@ impl Address {
         use AddressInner::{P2pkh, P2sh, Segwit};
 
         match *self.inner() {
-            P2pkh { ref hash, network: _ } if script.is_p2pkh() => {
-                &script.as_bytes()[3..23] == <PubkeyHash as AsRef<[u8; 20]>>::as_ref(hash)
-            }
-            P2sh { ref hash, network: _ } if script.is_p2sh() => {
-                &script.as_bytes()[2..22] == <ScriptHash as AsRef<[u8; 20]>>::as_ref(hash)
-            }
+            P2pkh { ref hash, network: _ } if script.is_p2pkh() =>
+                &script.as_bytes()[3..23] == <PubkeyHash as AsRef<[u8; 20]>>::as_ref(hash),
+            P2sh { ref hash, network: _ } if script.is_p2sh() =>
+                &script.as_bytes()[2..22] == <ScriptHash as AsRef<[u8; 20]>>::as_ref(hash),
             Segwit { ref program, hrp: _ }
                 if script.witness_version() == Some(program.version()) =>
-            {
-                &script.as_bytes()[2..] == program.program().as_bytes()
-            }
+                &script.as_bytes()[2..] == program.program().as_bytes(),
             P2pkh { .. } | P2sh { .. } | Segwit { .. } => false,
         }
     }
@@ -1102,9 +1081,7 @@ impl Address<NetworkUnchecked> {
     /// Returns a reference to the checked address.
     ///
     /// This function is dangerous in case the address is not a valid checked address.
-    pub fn assume_checked_ref(&self) -> &Address {
-        Address::from_inner_ref(self.inner())
-    }
+    pub fn assume_checked_ref(&self) -> &Address { Address::from_inner_ref(self.inner()) }
 
     /// Parsed addresses do not always have *one* network. The problem is that legacy testnet,
     /// regtest and signet addresses use the same prefix instead of multiple different ones. When
@@ -1201,9 +1178,7 @@ impl Address<NetworkUnchecked> {
     /// For details about this mechanism, see section [*Parsing addresses*](Address#parsing-addresses)
     /// on [`Address`].
     #[inline]
-    pub fn assume_checked(self) -> Address {
-        Address::from_inner(self.to_inner())
-    }
+    pub fn assume_checked(self) -> Address { Address::from_inner(self.to_inner()) }
 
     /// Parses a bech32 Address string
     ///
@@ -1268,10 +1243,9 @@ impl Address<NetworkUnchecked> {
                 let hash = ScriptHash::from_byte_array(data);
                 AddressInner::P2sh { hash, network: NetworkKind::Test }
             }
-            invalid => {
+            invalid =>
                 return Err(InvalidLegacyPrefixError { invalid })
-                    .map_err(Base58Error::InvalidLegacyPrefix)
-            }
+                    .map_err(Base58Error::InvalidLegacyPrefix),
         };
 
         Ok(Self::from_inner(inner))
@@ -1280,17 +1254,13 @@ impl Address<NetworkUnchecked> {
 
 #[cfg(feature = "alloc")]
 impl From<Address> for ScriptPubKeyBuf {
-    fn from(a: Address) -> Self {
-        a.script_pubkey()
-    }
+    fn from(a: Address) -> Self { a.script_pubkey() }
 }
 
 // Alternate formatting `{:#}` is used to return an uppercase version of bech32 addresses which should
 // be used in QR codes, see [`Address::to_qr_uri`].
 impl fmt::Display for Address {
-    fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
-        fmt::Display::fmt(&self.inner(), fmt)
-    }
+    fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result { fmt::Display::fmt(&self.inner(), fmt) }
 }
 
 impl<V: NetworkValidation> fmt::Debug for Address<V> {

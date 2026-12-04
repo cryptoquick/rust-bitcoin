@@ -482,8 +482,9 @@ pub mod error {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
                 Self::SighashType(ref e) => write_err!(f, "sighash"; e),
-                Self::InvalidSignatureSize(sz) =>
-                    write!(f, "invalid Taproot signature size: {}", sz),
+                Self::InvalidSignatureSize(sz) => {
+                    write!(f, "invalid Taproot signature size: {}", sz)
+                }
             }
         }
     }

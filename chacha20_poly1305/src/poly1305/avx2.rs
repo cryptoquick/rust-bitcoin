@@ -98,9 +98,7 @@ pub(super) unsafe fn r_powers(r: &[u32; 5]) -> RPowers {
 //
 // SAFETY: AVX2 intrinsics are gated by target feature `avx2`.
 #[inline(always)]
-unsafe fn times5(x: Word) -> Word {
-    arch::_mm256_add_epi64(arch::_mm256_slli_epi64(x, 2), x)
-}
+unsafe fn times5(x: Word) -> Word { arch::_mm256_add_epi64(arch::_mm256_slli_epi64(x, 2), x) }
 
 // Multiply the low 32 bits of each lane of `a` and `b` pairwise and sum the
 // five 64-bit products.

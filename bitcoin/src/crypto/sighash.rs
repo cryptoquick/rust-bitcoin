@@ -1177,10 +1177,12 @@ pub mod error {
     impl fmt::Display for PrevoutsIndexError {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
-                Self::InvalidOneIndex =>
-                    write!(f, "invalid index when accessing a Prevouts::One kind"),
-                Self::InvalidAllIndex =>
-                    write!(f, "invalid index when accessing a Prevouts::All kind"),
+                Self::InvalidOneIndex => {
+                    write!(f, "invalid index when accessing a Prevouts::One kind")
+                }
+                Self::InvalidAllIndex => {
+                    write!(f, "invalid index when accessing a Prevouts::All kind")
+                }
             }
         }
     }
@@ -1224,8 +1226,9 @@ pub mod error {
                 Self::PrevoutsSize(ref e) => write_err!(f, "prevouts size"; e),
                 Self::PrevoutsIndex(ref e) => write_err!(f, "prevouts index"; e),
                 Self::PrevoutsKind(ref e) => write_err!(f, "prevouts kind"; e),
-                Self::InvalidSighashType(hash_ty) =>
-                    write!(f, "invalid Taproot sighash type : {} ", hash_ty),
+                Self::InvalidSighashType(hash_ty) => {
+                    write!(f, "invalid Taproot sighash type : {} ", hash_ty)
+                }
             }
         }
     }
@@ -1278,8 +1281,9 @@ pub mod error {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
                 Self::Sighash(ref e) => write_err!(f, "error encoding SegWit v0 signing data"; e),
-                Self::NotP2wpkhScript =>
-                    write!(f, "script is not a script pubkey for a p2wpkh output"),
+                Self::NotP2wpkhScript => {
+                    write!(f, "script is not a script pubkey for a p2wpkh output")
+                }
             }
         }
     }
@@ -1345,8 +1349,9 @@ pub mod error {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
                 Self::Empty => write!(f, "the annex is empty"),
-                Self::IncorrectPrefix(byte) =>
-                    write!(f, "incorrect prefix byte in the annex {:02x}, expecting 0x50", byte),
+                Self::IncorrectPrefix(byte) => {
+                    write!(f, "incorrect prefix byte in the annex {:02x}, expecting 0x50", byte)
+                }
             }
         }
     }
@@ -1398,8 +1403,9 @@ pub mod error {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
                 Self::Io(error) => write_err!(f, "failed to write sighash data"; error),
-                Self::Sighash(error) =>
-                    write_err_unchecked_source!(f, "failed to compute sighash data"; error),
+                Self::Sighash(error) => {
+                    write_err_unchecked_source!(f, "failed to compute sighash data"; error)
+                }
             }
         }
     }

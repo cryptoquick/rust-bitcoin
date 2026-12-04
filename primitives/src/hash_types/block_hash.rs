@@ -70,9 +70,7 @@ pub struct BlockHashDecoderError(encoding::UnexpectedEofError);
 
 impl From<Infallible> for BlockHashDecoderError {
     #[inline]
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for BlockHashDecoderError {
@@ -85,9 +83,7 @@ impl fmt::Display for BlockHashDecoderError {
 #[cfg(feature = "std")]
 impl std::error::Error for BlockHashDecoderError {
     #[inline]
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.0)
-    }
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
 }
 
 #[cfg(test)]

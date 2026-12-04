@@ -23,9 +23,7 @@ pub enum FromScriptError {
 }
 
 impl From<Infallible> for FromScriptError {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for FromScriptError {
@@ -82,9 +80,7 @@ pub enum ParseError {
 
 #[cfg(feature = "alloc")]
 impl From<Infallible> for ParseError {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 #[cfg(feature = "alloc")]
@@ -173,9 +169,7 @@ pub enum Bech32Error {
 
 #[cfg(feature = "alloc")]
 impl From<Infallible> for Bech32Error {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 #[cfg(feature = "alloc")]
@@ -212,9 +206,7 @@ pub struct ParseBech32Error(pub(crate) bech32::segwit::DecodeError);
 
 #[cfg(feature = "alloc")]
 impl From<Infallible> for ParseBech32Error {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 #[cfg(feature = "alloc")]
@@ -226,9 +218,7 @@ impl fmt::Display for ParseBech32Error {
 
 #[cfg(feature = "std")]
 impl std::error::Error for ParseBech32Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.0)
-    }
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
 }
 
 /// Base58 related error.
@@ -244,9 +234,7 @@ pub enum Base58Error {
 }
 
 impl From<Infallible> for Base58Error {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for Base58Error {
@@ -279,15 +267,11 @@ pub struct LegacyAddressTooLongError {
 
 impl LegacyAddressTooLongError {
     /// Returns the invalid legacy address length.
-    pub fn invalid_legacy_address_length(&self) -> usize {
-        self.length
-    }
+    pub fn invalid_legacy_address_length(&self) -> usize { self.length }
 
     #[doc(hidden)]
     #[deprecated = "Use invalid_legacy_address_length() instead"]
-    pub fn invalid_legcay_address_length(&self) -> usize {
-        self.invalid_legacy_address_length()
-    }
+    pub fn invalid_legcay_address_length(&self) -> usize { self.invalid_legacy_address_length() }
 }
 
 impl fmt::Display for LegacyAddressTooLongError {
@@ -313,9 +297,7 @@ pub struct InvalidLegacyPrefixError {
 
 impl InvalidLegacyPrefixError {
     /// Returns the invalid prefix.
-    pub fn invalid_legacy_address_prefix(&self) -> u8 {
-        self.invalid
-    }
+    pub fn invalid_legacy_address_prefix(&self) -> u8 { self.invalid }
 }
 
 impl fmt::Display for InvalidLegacyPrefixError {

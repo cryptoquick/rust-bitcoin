@@ -1454,10 +1454,12 @@ pub mod error {
     impl fmt::Display for InvalidXkeyPartsError {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
-                Self::NonZeroParentFingerprintForMasterKey(fingerprint) =>
-                    write!(f, "non-zero parent fingerprint in master key: {}", fingerprint),
-                Self::NonZeroChildNumberForMasterKey(child_number) =>
-                    write!(f, "non-zero child number in master key: {}", child_number),
+                Self::NonZeroParentFingerprintForMasterKey(fingerprint) => {
+                    write!(f, "non-zero parent fingerprint in master key: {}", fingerprint)
+                }
+                Self::NonZeroChildNumberForMasterKey(child_number) => {
+                    write!(f, "non-zero child number in master key: {}", child_number)
+                }
             }
         }
     }
@@ -1492,8 +1494,9 @@ pub mod error {
     impl fmt::Display for XkeyDecodeError {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
-                Self::WrongExtendedKeyLength(ref len) =>
-                    write!(f, "encoded extended key data has wrong length {}", len),
+                Self::WrongExtendedKeyLength(ref len) => {
+                    write!(f, "encoded extended key data has wrong length {}", len)
+                }
                 Self::NonZeroParentFingerprintForMasterKey =>
                     f.write_str("non-zero parent fingerprint in master key"),
                 Self::NonZeroChildNumberForMasterKey =>
@@ -1536,8 +1539,9 @@ pub mod error {
             match self {
                 Self::Xkey(ref e) => e.fmt(f),
                 Self::Secp256k1(ref e) => write_err!(f, "secp256k1 error"; e),
-                Self::UnknownVersion(ref bytes) =>
-                    write!(f, "unknown private version magic bytes: {:?}", bytes),
+                Self::UnknownVersion(ref bytes) => {
+                    write!(f, "unknown private version magic bytes: {:?}", bytes)
+                }
                 Self::InvalidPrivateKeyPrefix => f.write_str(
                     "invalid private key prefix, byte 45 must be 0 as required by BIP-0032",
                 ),
@@ -1581,8 +1585,9 @@ pub mod error {
             match self {
                 Self::Xkey(ref e) => e.fmt(f),
                 Self::Secp256k1(ref e) => write_err!(f, "secp256k1 error"; e),
-                Self::UnknownVersion(ref bytes) =>
-                    write!(f, "unknown public version magic bytes: {:?}", bytes),
+                Self::UnknownVersion(ref bytes) => {
+                    write!(f, "unknown public version magic bytes: {:?}", bytes)
+                }
             }
         }
     }

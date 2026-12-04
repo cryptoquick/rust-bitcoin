@@ -1778,8 +1778,9 @@ pub mod error {
             match self {
                 Self::PublicKey(ref e) => write_err!(f, "invalid pubkey error"; e),
                 Self::KeyPrefix(b) => write!(f, "key prefix invalid: {}", b),
-                Self::Length(got) =>
-                    write!(f, "slice length should be 33 or 65 bytes, got: {}", got),
+                Self::Length(got) => {
+                    write!(f, "slice length should be 33 or 65 bytes, got: {}", got)
+                }
             }
         }
     }
@@ -1821,11 +1822,13 @@ pub mod error {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
                 Self::Base58(ref e) => write_err!(f, "invalid base58"; e),
-                Self::InvalidAddressVersion(ref e) =>
-                    write_err!(f, "decoded base58 data contained an invalid address version byte"; e),
+                Self::InvalidAddressVersion(ref e) => {
+                    write_err!(f, "decoded base58 data contained an invalid address version byte"; e)
+                }
                 Self::FromSecretBytes(ref e) => write_err!(f, "private key validation failed"; e),
-                Self::InvalidWifCompressionFlag(ref e) =>
-                    write_err!(f, "invalid WIF compression flag"; e),
+                Self::InvalidWifCompressionFlag(ref e) => {
+                    write_err!(f, "invalid WIF compression flag"; e)
+                }
             }
         }
     }
@@ -1892,8 +1895,9 @@ pub mod error {
             match self {
                 Self::Encoding(ref e) => write_err!(f, "string error"; e),
                 Self::InvalidChar(ref e) => write_err!(f, "hex decoding"; e),
-                Self::InvalidHexLength(got) =>
-                    write!(f, "pubkey string should be 66 or 130 digits long, got: {}", got),
+                Self::InvalidHexLength(got) => {
+                    write!(f, "pubkey string should be 66 or 130 digits long, got: {}", got)
+                }
             }
         }
     }

@@ -109,14 +109,10 @@ fn serde_regression() {
 }
 
 #[track_caller]
-fn sat(sat: u64) -> Amount {
-    Amount::from_sat(sat).unwrap()
-}
+fn sat(sat: u64) -> Amount { Amount::from_sat(sat).unwrap() }
 
 #[track_caller]
-fn ssat(ssat: i64) -> SignedAmount {
-    SignedAmount::from_sat(ssat).unwrap()
-}
+fn ssat(ssat: i64) -> SignedAmount { SignedAmount::from_sat(ssat).unwrap() }
 
 #[test]
 fn serde_amount_as_sat_varint_round_trip() {
@@ -471,14 +467,10 @@ fn serde_amount_as_str_opt() {
 }
 
 #[track_caller]
-fn fee_rate_vb(vb: u32) -> FeeRate {
-    FeeRate::from_sat_per_vb_u32(vb)
-}
+fn fee_rate_vb(vb: u32) -> FeeRate { FeeRate::from_sat_per_vb_u32(vb) }
 
 #[track_caller]
-fn fee_rate_kwu(vb: u32) -> FeeRate {
-    FeeRate::from_sat_per_kwu_u32(vb)
-}
+fn fee_rate_kwu(vb: u32) -> FeeRate { FeeRate::from_sat_per_kwu_u32(vb) }
 
 #[test]
 #[cfg(feature = "serde")]
@@ -937,9 +929,7 @@ fn vec_deserializers_do_not_trust_size_hint() {
         ) -> Result<Option<T::Value>, Error> {
             Ok(None)
         }
-        fn size_hint(&self) -> Option<usize> {
-            Some(usize::MAX)
-        }
+        fn size_hint(&self) -> Option<usize> { Some(usize::MAX) }
     }
 
     macro_rules! check_vec_alloc_succeeds {

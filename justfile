@@ -17,7 +17,7 @@ develop:
   nix develop
 
 fmt:
-  nix fmt
+  cargo rbmt fmt
 
 update:
   nix flake update

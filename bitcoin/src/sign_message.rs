@@ -220,8 +220,9 @@ pub mod error {
                 Self::InvalidLength => write!(f, "length not 65 bytes"),
                 Self::InvalidEncoding(ref e) => write_err!(f, "invalid encoding"; e),
                 Self::InvalidBase64 => write!(f, "invalid base64"),
-                Self::UnsupportedAddressType(ref address_type) =>
-                    write!(f, "unsupported address type: {}", address_type),
+                Self::UnsupportedAddressType(ref address_type) => {
+                    write!(f, "unsupported address type: {}", address_type)
+                }
             }
         }
     }

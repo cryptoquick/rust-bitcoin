@@ -247,13 +247,9 @@ impl Decoder for TestArrayDecoder {
         self.inner.push_bytes(bytes)
     }
 
-    fn end(self) -> Result<Self::Output, Self::Error> {
-        self.inner.end().map(TestArray)
-    }
+    fn end(self) -> Result<Self::Output, Self::Error> { self.inner.end().map(TestArray) }
 
-    fn read_limit(&self) -> usize {
-        self.inner.read_limit()
-    }
+    fn read_limit(&self) -> usize { self.inner.read_limit() }
 }
 
 #[test]
@@ -479,9 +475,7 @@ impl Decoder for InnerDecoder {
         Ok(Inner(n))
     }
 
-    fn read_limit(&self) -> usize {
-        self.0.read_limit()
-    }
+    fn read_limit(&self) -> usize { self.0.read_limit() }
 }
 
 #[cfg(feature = "alloc")]
@@ -511,9 +505,7 @@ impl Decoder for TestDecoder {
         Ok(Test(v))
     }
 
-    fn read_limit(&self) -> usize {
-        self.0.read_limit()
-    }
+    fn read_limit(&self) -> usize { self.0.read_limit() }
 }
 
 #[cfg(feature = "alloc")]
@@ -779,9 +771,7 @@ fn decode_from_read_unbuffered_with_loses_unconsumed_bytes() {
             }
         }
 
-        fn read_limit(&self) -> usize {
-            4 - self.buf.len()
-        }
+        fn read_limit(&self) -> usize { 4 - self.buf.len() }
     }
 
     impl Decode for OneAtATime {

@@ -81,9 +81,7 @@ const ROTATION_OFFSETS: [[u32; 5]; 5] = [
 
 // A `x` and `y` index into a flattened matrix.
 #[inline(always)]
-const fn ind(x: usize, y: usize) -> usize {
-    x + B * y
-}
+const fn ind(x: usize, y: usize) -> usize { x + B * y }
 
 // A flattened 5x5 matrix of little-endian `u64`.
 #[derive(Clone, Default)]
@@ -102,19 +100,13 @@ impl fmt::Debug for KeccakState {
 }
 
 impl KeccakState {
-    const fn new() -> Self {
-        Self([0u64; NUM_LANES])
-    }
+    const fn new() -> Self { Self([0u64; NUM_LANES]) }
 
     #[inline(always)]
-    fn assign(&mut self, x: usize, y: usize, val: u64) {
-        self.0[ind(x, y)] = val;
-    }
+    fn assign(&mut self, x: usize, y: usize, val: u64) { self.0[ind(x, y)] = val; }
 
     #[inline(always)]
-    const fn lane(&self, x: usize, y: usize) -> u64 {
-        self.0[ind(x, y)]
-    }
+    const fn lane(&self, x: usize, y: usize) -> u64 { self.0[ind(x, y)] }
 
     #[inline(always)]
     const fn column_xor(&self, x: usize) -> u64 {
@@ -126,9 +118,7 @@ impl KeccakState {
     }
 
     #[inline(always)]
-    fn xor_assign(&mut self, x: usize, y: usize, val: u64) {
-        self.0[ind(x, y)] ^= val;
-    }
+    fn xor_assign(&mut self, x: usize, y: usize, val: u64) { self.0[ind(x, y)] ^= val; }
 
     #[inline(always)]
     const fn chi(&self, x: usize, y: usize) -> u64 {
@@ -190,9 +180,7 @@ pub struct HashEngine {
 }
 
 impl Default for HashEngine {
-    fn default() -> Self {
-        Self::new()
-    }
+    fn default() -> Self { Self::new() }
 }
 
 impl HashEngine {
@@ -228,9 +216,7 @@ impl crate::HashEngine for HashEngine {
 
     crate::internal_macros::impl_engine_input!();
 
-    fn n_bytes_hashed(&self) -> u64 {
-        self.bytes_hashed
-    }
+    fn n_bytes_hashed(&self) -> u64 { self.bytes_hashed }
 
     fn finalize(mut self) -> Self::Hash {
         let incomplete_block_len = crate::incomplete_block_len(&self);

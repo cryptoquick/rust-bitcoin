@@ -467,8 +467,9 @@ mod tests {
             assert_eq!(ty.to_u32(), n);
             assert_eq!(u32::from(ty.to_consensus_u8()), n);
             match n {
-                0x01 | 0x02 | 0x03 | 0x81 | 0x82 | 0x83 =>
-                    assert!(!matches!(ty, EcdsaSighashType::NonStandard(_))),
+                0x01 | 0x02 | 0x03 | 0x81 | 0x82 | 0x83 => {
+                    assert!(!matches!(ty, EcdsaSighashType::NonStandard(_)))
+                }
                 _ => assert!(matches!(ty, EcdsaSighashType::NonStandard(_))),
             }
         }

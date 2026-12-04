@@ -102,9 +102,7 @@ impl WitnessProgram {
     }
 
     /// Constructs a new [`WitnessProgram`] from `script` for a P2WSH output.
-    pub fn p2wsh_from_hash(hash: WScriptHash) -> Self {
-        Self::new_p2wsh(hash.to_byte_array())
-    }
+    pub fn p2wsh_from_hash(hash: WScriptHash) -> Self { Self::new_p2wsh(hash.to_byte_array()) }
 
     /// Constructs a new [`WitnessProgram`] from an untweaked key for a P2TR output.
     ///
@@ -130,9 +128,7 @@ impl WitnessProgram {
     ///
     /// The witness program is the 32-byte merkle root under witness version 2. There is no
     /// key-path spend for P2MR.
-    pub fn p2mr(merkle_root: TapNodeHash) -> Self {
-        Self::new_p2mr(merkle_root.to_byte_array())
-    }
+    pub fn p2mr(merkle_root: TapNodeHash) -> Self { Self::new_p2mr(merkle_root.to_byte_array()) }
 
     /// Constructs a new [`WitnessProgram`] for a P2A output.
     pub const fn p2a() -> Self {
@@ -140,9 +136,7 @@ impl WitnessProgram {
     }
 
     /// Returns the witness program version.
-    pub fn version(&self) -> WitnessVersion {
-        self.version
-    }
+    pub fn version(&self) -> WitnessVersion { self.version }
 
     /// Returns the witness program.
     #[cfg(feature = "alloc")]
@@ -165,14 +159,10 @@ impl WitnessProgram {
     }
 
     /// Returns `true` if this witness program is for a P2TR output.
-    pub fn is_p2tr(&self) -> bool {
-        self.version == WitnessVersion::V1 && self.program.len() == 32
-    }
+    pub fn is_p2tr(&self) -> bool { self.version == WitnessVersion::V1 && self.program.len() == 32 }
 
     /// Returns `true` if this witness program is for a P2MR (BIP-360) output.
-    pub fn is_p2mr(&self) -> bool {
-        self.version == WitnessVersion::V2 && self.program.len() == 32
-    }
+    pub fn is_p2mr(&self) -> bool { self.version == WitnessVersion::V2 && self.program.len() == 32 }
 
     /// Returns `true` if this witness program is for a P2A output.
     pub fn is_p2a(&self) -> bool {
@@ -196,9 +186,7 @@ pub mod error {
     }
 
     impl From<Infallible> for Error {
-        fn from(never: Infallible) -> Self {
-            match never {}
-        }
+        fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for Error {
