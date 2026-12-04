@@ -23,19 +23,19 @@ const HEAP_SIZE: usize = 1024 * 256; // 256 KB
 
 #[entry]
 fn main() -> ! {
-    hprintln!("heap size {}", HEAP_SIZE).unwrap();
+    hprintln!("heap size {}", HEAP_SIZE);
 
     unsafe { ALLOCATOR.init(cortex_m_rt::heap_start() as usize, HEAP_SIZE) }
 
     // Load a private key
     let raw = "L1HKVVLHXiUhecWnwFYF6L3shkf1E12HUmuZTESvBXUdx3yqVP1D";
     let wk = WifKey::from_wif(raw).unwrap();
-    hprintln!("Seed WIF: {}", wk.to_wif()).unwrap();
+    hprintln!("Seed WIF: {}", wk.to_wif());
 
     // Derive address
     let pubkey = wk.private_key.to_public_key().try_into().unwrap();
     let address = Address::p2wpkh(pubkey, AddressParams::MAINNET);
-    hprintln!("Address: {}", address).unwrap();
+    hprintln!("Address: {}", address);
 
     assert_eq!(address.to_string(), "bc1qpx9t9pzzl4qsydmhyt6ctrxxjd4ep549np9993");
     // exit QEMU
@@ -48,7 +48,7 @@ fn main() -> ! {
 #[inline(never)]
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
-    hprintln!("panic {:?}", info.message()).unwrap();
+    hprintln!("panic {:?}", info.message());
     debug::exit(debug::EXIT_FAILURE);
     loop {}
 }

@@ -98,7 +98,9 @@ pub(super) unsafe fn r_powers(r: &[u32; 5]) -> RPowers {
 //
 // SAFETY: AVX2 intrinsics are gated by target feature `avx2`.
 #[inline(always)]
-unsafe fn times5(x: Word) -> Word { arch::_mm256_add_epi64(arch::_mm256_slli_epi64(x, 2), x) }
+unsafe fn times5(x: Word) -> Word {
+    arch::_mm256_add_epi64(arch::_mm256_slli_epi64(x, 2), x)
+}
 
 // Multiply the low 32 bits of each lane of `a` and `b` pairwise and sum the
 // five 64-bit products.
@@ -232,7 +234,7 @@ mod tests {
                 }
 
                 let mut scalar = Poly1305::new(key);
-                for block in message.chunks_exact(16) {
+                for block in message.as_chunks::<16>().0 {
                     let msg = prepare_padded_message_slice(block, false);
                     for (a, m) in scalar.acc.iter_mut().zip(msg.iter()) {
                         *a += *m;
@@ -244,8 +246,8 @@ mod tests {
                 // SAFETY: AVX2 support was detected above.
                 unsafe {
                     let powers = r_powers(&avx2.r);
-                    for chunk in message.chunks_exact(64) {
-                        process_4_blocks(&mut avx2.acc, &powers, chunk.try_into().unwrap());
+                    for chunk in message.as_chunks::<64>().0 {
+                        process_4_blocks(&mut avx2.acc, &powers, chunk);
                     }
                 }
                 assert_eq!(avx2.tag(), scalar.tag(), "mismatch for fill={:#x}", fill);

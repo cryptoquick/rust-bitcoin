@@ -591,7 +591,7 @@ mod tests {
             serde_json::from_str(&json).expect("serde_json failed to decode");
         assert_eq!(got, want);
 
-        let bin = bincode::serde::encode_to_vec(&want, bincode::config::legacy())
+        let bin = bincode::serde::encode_to_vec(want, bincode::config::legacy())
             .expect("bincode failed to encode");
         let got: ArrayVec<u8, 8> =
             bincode::serde::decode_from_slice(&bin, bincode::config::legacy())
@@ -611,7 +611,7 @@ mod tests {
             serde_json::from_str(&json).expect("serde_json failed to decode");
         assert_eq!(got, want);
 
-        let bin = bincode::serde::encode_to_vec(&want, bincode::config::legacy())
+        let bin = bincode::serde::encode_to_vec(want, bincode::config::legacy())
             .expect("bincode failed to encode");
         let got: ArrayVec<u32, 4> =
             bincode::serde::decode_from_slice(&bin, bincode::config::legacy())
@@ -669,7 +669,7 @@ mod tests {
         assert_eq!(av_json, slice_json);
 
         // Bincode.
-        let av_bin = bincode::serde::encode_to_vec(&want, bincode::config::legacy())
+        let av_bin = bincode::serde::encode_to_vec(want, bincode::config::legacy())
             .expect("bincode failed to encode");
         let slice_bin = bincode::serde::encode_to_vec(slice, bincode::config::legacy())
             .expect("bincode failed to encode");

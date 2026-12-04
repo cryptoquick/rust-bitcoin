@@ -389,16 +389,16 @@ dependencies = [
 
 [[package]]
 name = "creusot-std"
-version = "0.14.0-dev"
-source = "git+https://github.com/Kixunil/creusot/?rev=ac59c53c8b07ad63f0a8ab8e3a6985726df228f4#ac59c53c8b07ad63f0a8ab8e3a6985726df228f4"
+version = "0.16.0"
+source = "git+https://github.com/creusot-rs/creusot?rev=bd2a1c60706e73bbf0ab720f2399467d5d22ec8c#bd2a1c60706e73bbf0ab720f2399467d5d22ec8c"
 dependencies = [
  "creusot-std-proc",
 ]
 
 [[package]]
 name = "creusot-std-proc"
-version = "0.14.0-dev"
-source = "git+https://github.com/Kixunil/creusot/?rev=ac59c53c8b07ad63f0a8ab8e3a6985726df228f4#ac59c53c8b07ad63f0a8ab8e3a6985726df228f4"
+version = "0.16.0"
+source = "git+https://github.com/creusot-rs/creusot?rev=bd2a1c60706e73bbf0ab720f2399467d5d22ec8c#bd2a1c60706e73bbf0ab720f2399467d5d22ec8c"
 dependencies = [
  "pearlite-syn",
  "proc-macro2",
@@ -543,8 +543,8 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "pearlite-syn"
-version = "0.14.0-dev"
-source = "git+https://github.com/Kixunil/creusot/?rev=ac59c53c8b07ad63f0a8ab8e3a6985726df228f4#ac59c53c8b07ad63f0a8ab8e3a6985726df228f4"
+version = "0.16.0"
+source = "git+https://github.com/creusot-rs/creusot?rev=bd2a1c60706e73bbf0ab720f2399467d5d22ec8c#bd2a1c60706e73bbf0ab720f2399467d5d22ec8c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -851,4 +851,4 @@ dependencies = [
 
 [[patch.unused]]
 name = "creusot-std"
-version = "0.14.0-dev"
+version = "0.16.0"

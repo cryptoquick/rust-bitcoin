@@ -65,7 +65,7 @@ fn check_result(engine: sha256::HashEngine) {
     let hash_check = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         .parse::<TestType>()
         .unwrap();
-    hprintln!("hash:{} hash_check:{}", hash, hash_check).unwrap();
+    hprintln!("hash:{} hash_check:{}", hash, hash_check);
     if hash != hash_check {
         debug::exit(debug::EXIT_FAILURE);
     }

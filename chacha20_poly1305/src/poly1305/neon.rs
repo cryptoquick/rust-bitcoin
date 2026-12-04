@@ -67,7 +67,9 @@ pub(super) fn r_powers(r: &[u32; 5]) -> RPowers {
 //
 // SAFETY: Neon intrinsics are gated by target feature `neon`.
 #[inline(always)]
-unsafe fn times5(x: Word) -> Word { aarch64::vaddq_u32(aarch64::vshlq_n_u32::<2>(x), x) }
+unsafe fn times5(x: Word) -> Word {
+    aarch64::vaddq_u32(aarch64::vshlq_n_u32::<2>(x), x)
+}
 
 // Steps 4 and 5: multiply the lanes of `a` and `b` pairwise and sum the
 // products over all five limbs and all four lanes.

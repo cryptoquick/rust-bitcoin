@@ -845,7 +845,7 @@ mod tests {
             assert_eq!(serde_json::from_str::<U256>(&json).unwrap(), uint);
 
             let bin_encoded =
-                bincode::serde::encode_to_vec(&uint, bincode::config::legacy()).unwrap();
+                bincode::serde::encode_to_vec(uint, bincode::config::legacy()).unwrap();
             let bin_decoded: U256 =
                 bincode::serde::decode_from_slice(&bin_encoded, bincode::config::legacy())
                     .map(|(v, _)| v)

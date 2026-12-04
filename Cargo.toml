@@ -13,7 +13,7 @@ rbmt.toolchains.stable = "1.100.1"
 [workspace.dependencies]
 # Commented out to avoid messing up with MSRV, it gets uncommented in CI or you can uncomment it before running creusot
 # DO NOT UNCOMMENT OR REMOVE WHEN COMMITTING!
-# creusot-std = { version = "0.14.0-dev", git = "https://github.com/Kixunil/creusot/", rev = "eb8acb3496b1392ee2b9d4ac73dabeb7de7577d2" }
+# creusot-std = { version = "0.16.0", git = "https://github.com/creusot-rs/creusot", rev = "bd2a1c60706e73bbf0ab720f2399467d5d22ec8c" }
 
 [workspace.lints.rust]
 unexpected_cfgs = { level = "deny", check-cfg = ['cfg(chacha20_poly1305_fuzz)', 'cfg(fuzzing)', 'cfg(hashes_fuzz)', 'cfg(kani)', 'cfg(creusot)'] }

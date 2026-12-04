@@ -117,14 +117,12 @@ impl Poly1305 {
         let remaining_message = if remaining_message.len() >= 4 * 16 && crate::avx2_available() {
             // SAFETY: `avx2_available` guarantees AVX2 support.
             let powers = unsafe { avx2::r_powers(&self.r) };
-            let mut chunks = remaining_message.chunks_exact(4 * 16);
-            for chunk in &mut chunks {
-                if let Ok(chunk) = <&[u8; 4 * 16]>::try_from(chunk) {
-                    // SAFETY: `avx2_available` guarantees AVX2 support.
-                    unsafe { avx2::process_4_blocks(&mut self.acc, &powers, chunk) };
-                }
+            let (chunks, remaining_message) = remaining_message.as_chunks::<{ 4 * 16 }>();
+            for chunk in chunks {
+                // SAFETY: `avx2_available` guarantees AVX2 support.
+                unsafe { avx2::process_4_blocks(&mut self.acc, &powers, chunk) };
             }
-            chunks.remainder()
+            remaining_message
         } else {
             remaining_message
         };
@@ -222,9 +220,13 @@ impl Poly1305 {
 
     /// Generates authentication tag.
     #[cfg(chacha20_poly1305_fuzz)]
-    pub fn tag(self) -> [u8; 16] { self.leftovers }
+    pub fn tag(self) -> [u8; 16] {
+        self.leftovers
+    }
 
-    fn r_times_a(&mut self) { self.acc = mul_mod(&self.acc, &self.r); }
+    fn r_times_a(&mut self) {
+        self.acc = mul_mod(&self.acc, &self.r);
+    }
 }
 
 // Multiply two numbers in five 26-bit limbs and reduce modulo 2^130 - 5.
