@@ -45,7 +45,9 @@ pub struct P2mrScriptBuf {
 
 impl P2mrScriptBuf {
     /// Creates a new P2MR script from a [`ScriptPubKeyBuf`].
-    pub fn new(inner: ScriptPubKeyBuf) -> Self { Self { inner } }
+    pub fn new(inner: ScriptPubKeyBuf) -> Self {
+        Self { inner }
+    }
 
     /// Generates P2MR scriptPubKey output.
     ///
@@ -57,10 +59,14 @@ impl P2mrScriptBuf {
     }
 
     /// Returns the script as a reference.
-    pub fn as_script(&self) -> &ScriptPubKey { self.inner.as_script() }
+    pub fn as_script(&self) -> &ScriptPubKey {
+        self.inner.as_script()
+    }
 
     /// Returns a clone of the inner script buffer.
-    pub fn as_scriptbuf(&self) -> ScriptPubKeyBuf { self.inner.clone() }
+    pub fn as_scriptbuf(&self) -> ScriptPubKeyBuf {
+        self.inner.clone()
+    }
 }
 
 /// A builder for P2MR (Pay to Merkle Root) scripts.
@@ -72,16 +78,22 @@ pub struct P2mrBuilder {
 impl Deref for P2mrBuilder {
     type Target = TaprootBuilder;
 
-    fn deref(&self) -> &Self::Target { &self.inner }
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 impl DerefMut for P2mrBuilder {
-    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.inner }
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.inner
+    }
 }
 
 impl P2mrBuilder {
     /// Creates a new P2MR builder.
-    pub fn new() -> Self { Self { inner: TaprootBuilder::new() } }
+    pub fn new() -> Self {
+        Self { inner: TaprootBuilder::new() }
+    }
 
     /// Adds a leaf with standard TapScript version to the P2MR builder.
     pub fn add_leaf(self, depth: u8, script: TapScriptBuf) -> Result<Self, P2mrError> {
@@ -113,7 +125,9 @@ impl P2mrBuilder {
     }
 
     /// Converts the P2MR builder into a Taproot builder.
-    pub fn into_inner(self) -> TaprootBuilder { self.inner }
+    pub fn into_inner(self) -> TaprootBuilder {
+        self.inner
+    }
 
     /// Creates a new [`P2mrBuilder`] from a list of scripts (with default script version) and
     /// weights of satisfaction for that script.
@@ -129,7 +143,9 @@ impl P2mrBuilder {
 }
 
 impl Default for P2mrBuilder {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// A struct for P2MR spend information.
@@ -155,7 +171,9 @@ impl P2mrControlBlock {
     /// This is a simplified version of Taproot's control block that excludes key-related fields.
     ///
     /// The merkle branch is the path from the leaf to the merkle root.
-    pub fn new(merkle_branch: TaprootMerkleBranchBuf) -> Self { Self { merkle_branch } }
+    pub fn new(merkle_branch: TaprootMerkleBranchBuf) -> Self {
+        Self { merkle_branch }
+    }
 
     /// Returns the size of control block. Faster and more efficient than calling
     /// `Self::serialize().len()`. Can be handy for fee estimation.
@@ -177,7 +195,7 @@ impl P2mrControlBlock {
     /// Decodes a P2MR control block from a slice.
     pub fn decode(sl: &[u8]) -> Result<Self, P2mrError> {
         if sl.len() < P2MR_CONTROL_BASE_SIZE
-            || (sl.len() - P2MR_CONTROL_BASE_SIZE) % TAPROOT_CONTROL_NODE_SIZE != 0
+            || !(sl.len() - P2MR_CONTROL_BASE_SIZE).is_multiple_of(TAPROOT_CONTROL_NODE_SIZE)
         {
             return Err(P2mrError::InvalidControlBlockSize(sl.len()));
         }
@@ -222,7 +240,9 @@ impl P2mrControlBlock {
     }
 
     /// Returns a borrowed view of the merkle branch.
-    pub fn merkle_branch(&self) -> &TaprootMerkleBranch { self.merkle_branch.as_ref() }
+    pub fn merkle_branch(&self) -> &TaprootMerkleBranch {
+        self.merkle_branch.as_ref()
+    }
 }
 
 /// An error type for P2MR (Pay to Merkle Root) scripts.

@@ -277,7 +277,7 @@ where
 
 /// Returns `true` if `height` ends the difficulty period.
 fn is_retarget_height(height: BlockHeight, adjustment_interval: u32) -> bool {
-    height.to_u32() % adjustment_interval == 0
+    height.to_u32().is_multiple_of(adjustment_interval)
 }
 
 internal_macros::define_extension_trait! {

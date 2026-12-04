@@ -40,7 +40,7 @@ impl From<InvalidMerkleTreeDepthError> for DecodeError {
 
 impl fmt::Display for DecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.num_bytes % TAPROOT_CONTROL_NODE_SIZE == 0 {
+        if self.num_bytes.is_multiple_of(TAPROOT_CONTROL_NODE_SIZE) {
             write!(
                 f,
                 "the Merkle branch has {} nodes which is more than the limit {}",
@@ -67,7 +67,7 @@ impl std::error::Error for DecodeError {
 
 impl From<DecodeError> for TaprootError {
     fn from(value: DecodeError) -> Self {
-        if value.num_bytes % TAPROOT_CONTROL_NODE_SIZE == 0 {
+        if value.num_bytes.is_multiple_of(TAPROOT_CONTROL_NODE_SIZE) {
             InvalidMerkleTreeDepthError(value.num_bytes / TAPROOT_CONTROL_NODE_SIZE).into()
         } else {
             InvalidMerkleBranchSizeError(value.num_bytes).into()

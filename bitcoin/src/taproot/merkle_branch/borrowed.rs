@@ -28,33 +28,47 @@ mod privacy_boundary {
     impl TaprootMerkleBranch {
         /// Returns a reference to the slice of hashes.
         #[inline]
-        pub const fn as_slice(&self) -> &[TapNodeHash] { &self.0 }
+        pub const fn as_slice(&self) -> &[TapNodeHash] {
+            &self.0
+        }
 
         /// Returns a reference to the mutable slice of hashes.
         #[inline]
-        pub fn as_mut_slice(&mut self) -> &mut [TapNodeHash] { &mut self.0 }
+        pub fn as_mut_slice(&mut self) -> &mut [TapNodeHash] {
+            &mut self.0
+        }
     }
 }
 
 impl TaprootMerkleBranch {
     /// Returns an empty branch.
-    pub const fn new() -> &'static Self { Self::from_hashes_unchecked(&[]) }
+    pub const fn new() -> &'static Self {
+        Self::from_hashes_unchecked(&[])
+    }
 
     /// Returns the number of nodes in this Merkle proof.
     #[inline]
-    pub fn len(&self) -> usize { self.as_slice().len() }
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
 
     /// Checks if this Merkle proof is empty.
     #[inline]
-    pub fn is_empty(&self) -> bool { self.as_slice().is_empty() }
+    pub fn is_empty(&self) -> bool {
+        self.as_slice().is_empty()
+    }
 
     /// Constructs an iterator over the node hashes.
     #[inline]
-    pub fn iter(&self) -> core::slice::Iter<'_, TapNodeHash> { self.into_iter() }
+    pub fn iter(&self) -> core::slice::Iter<'_, TapNodeHash> {
+        self.into_iter()
+    }
 
     /// Constructs an iterator over the mutable node hashes.
     #[inline]
-    pub fn iter_mut(&mut self) -> core::slice::IterMut<'_, TapNodeHash> { self.into_iter() }
+    pub fn iter_mut(&mut self) -> core::slice::IterMut<'_, TapNodeHash> {
+        self.into_iter()
+    }
 
     /// Casts `TaprootMerkleBranch` to a byte slice.
     pub(crate) fn as_bytes(&self) -> &[u8] {
@@ -112,15 +126,21 @@ impl TaprootMerkleBranch {
 }
 
 impl Default for &'_ TaprootMerkleBranch {
-    fn default() -> Self { TaprootMerkleBranch::new() }
+    fn default() -> Self {
+        TaprootMerkleBranch::new()
+    }
 }
 
 impl AsRef<Self> for TaprootMerkleBranch {
-    fn as_ref(&self) -> &Self { self }
+    fn as_ref(&self) -> &Self {
+        self
+    }
 }
 
 impl AsMut<Self> for TaprootMerkleBranch {
-    fn as_mut(&mut self) -> &mut Self { self }
+    fn as_mut(&mut self) -> &mut Self {
+        self
+    }
 }
 
 impl AsRef<TaprootMerkleBranch> for TaprootMerkleBranchBuf {
@@ -139,12 +159,16 @@ impl AsMut<TaprootMerkleBranch> for TaprootMerkleBranchBuf {
 
 impl Borrow<TaprootMerkleBranch> for TaprootMerkleBranchBuf {
     #[inline]
-    fn borrow(&self) -> &TaprootMerkleBranch { self.as_ref() }
+    fn borrow(&self) -> &TaprootMerkleBranch {
+        self.as_ref()
+    }
 }
 
 impl BorrowMut<TaprootMerkleBranch> for TaprootMerkleBranchBuf {
     #[inline]
-    fn borrow_mut(&mut self) -> &mut TaprootMerkleBranch { self.as_mut() }
+    fn borrow_mut(&mut self) -> &mut TaprootMerkleBranch {
+        self.as_mut()
+    }
 }
 
 impl<'a> TryFrom<&'a [TapNodeHash]> for &'a TaprootMerkleBranch {
@@ -220,22 +244,30 @@ impl_from_array!(
 
 impl AsRef<[TapNodeHash]> for TaprootMerkleBranch {
     #[inline]
-    fn as_ref(&self) -> &[TapNodeHash] { self.as_slice() }
+    fn as_ref(&self) -> &[TapNodeHash] {
+        self.as_slice()
+    }
 }
 
 impl AsMut<[TapNodeHash]> for TaprootMerkleBranch {
     #[inline]
-    fn as_mut(&mut self) -> &mut [TapNodeHash] { self.as_mut_slice() }
+    fn as_mut(&mut self) -> &mut [TapNodeHash] {
+        self.as_mut_slice()
+    }
 }
 
 impl Borrow<[TapNodeHash]> for TaprootMerkleBranch {
     #[inline]
-    fn borrow(&self) -> &[TapNodeHash] { self.as_ref() }
+    fn borrow(&self) -> &[TapNodeHash] {
+        self.as_ref()
+    }
 }
 
 impl BorrowMut<[TapNodeHash]> for TaprootMerkleBranch {
     #[inline]
-    fn borrow_mut(&mut self) -> &mut [TapNodeHash] { self.as_mut() }
+    fn borrow_mut(&mut self) -> &mut [TapNodeHash] {
+        self.as_mut()
+    }
 }
 
 impl alloc::borrow::ToOwned for TaprootMerkleBranch {
@@ -245,14 +277,18 @@ impl alloc::borrow::ToOwned for TaprootMerkleBranch {
     // `Cow`.
     type Owned = TaprootMerkleBranchBuf;
 
-    fn to_owned(&self) -> Self::Owned { self.into() }
+    fn to_owned(&self) -> Self::Owned {
+        self.into()
+    }
 }
 
 impl<'a> IntoIterator for &'a TaprootMerkleBranch {
     type IntoIter = core::slice::Iter<'a, TapNodeHash>;
     type Item = &'a TapNodeHash;
 
-    fn into_iter(self) -> Self::IntoIter { self.as_slice().iter() }
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
 }
 
 impl<'a> IntoIterator for &'a mut TaprootMerkleBranch {
@@ -260,7 +296,9 @@ impl<'a> IntoIterator for &'a mut TaprootMerkleBranch {
     type Item = &'a mut TapNodeHash;
 
     #[inline]
-    fn into_iter(self) -> Self::IntoIter { self.as_mut_slice().iter_mut() }
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_mut_slice().iter_mut()
+    }
 }
 
 #[cfg(test)]
