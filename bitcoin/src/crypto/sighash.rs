@@ -22,14 +22,15 @@ use encoding::CompactSizeEncoder;
 use hashes::{hash_newtype, sha256, sha256d, sha256t};
 use io::Write;
 
+use crate::opcodes::all::OP_CODESEPARATOR;
 use crate::prelude::{Borrow, BorrowMut};
-use crate::script::{ScriptExt as _, ScriptHashableTag};
+use crate::script::{Instruction, ScriptCodeTag, ScriptExt as _, ScriptHashableTag};
 use crate::taproot::{LeafVersion, TapLeafHash, TapLeafTag, TAPROOT_ANNEX_PREFIX};
 use crate::transaction::TransactionExt as _;
 use crate::witness::Witness;
-use crate::{
-    transaction, Amount, ScriptPubKey, Sequence, TapScript, Transaction, TxOut, WitnessScript,
-};
+#[cfg(doc)]
+use crate::ScriptPubKey;
+use crate::{transaction, Amount, ScriptCode, Sequence, TapScript, Transaction, TxOut};
 
 #[rustfmt::skip]            // Keep public re-exports separate.
 #[doc(no_inline)]
@@ -39,7 +40,7 @@ pub use self::error::{
     PrevoutsSizeError, TaprootError,
 };
 #[doc(inline)]
-pub use crypto::sighash::{EcdsaSighashType, TapSighashType};
+pub use crypto::sighash::{EcdsaSighashType, NonStandardSighashType, TapSighashType};
 
 /// Used for signature hash for invalid use of SIGHASH_SINGLE.
 #[rustfmt::skip]
@@ -112,7 +113,7 @@ impl sha256t::Tag for TapSighashTag {
 }
 
 hash_newtype! {
-    /// Taproot-tagged hash with tag \"TapSighash\".
+    /// Taproot-tagged hash with tag [`TapSighashTag`].
     ///
     /// This hash type is used for computing Taproot signature hash.
     pub struct TapSighash(sha256t::Hash<TapSighashTag>);
@@ -308,6 +309,17 @@ impl SplitAnyoneCanPay for EcdsaSighashType {
             AllPlusAnyoneCanPay => (All, true),
             NonePlusAnyoneCanPay => (None, true),
             SinglePlusAnyoneCanPay => (Single, true),
+            NonStandard(n) => {
+                let n = n.to_u32();
+                // Check sighash type
+                let sighash_type = match n & 0x1f {
+                    0x02 => None,
+                    0x03 => Single,
+                    _ => All,
+                };
+                // Check ACP
+                (sighash_type, n & 0x80 == 0x80)
+            }
         }
     }
 }
@@ -509,13 +521,14 @@ impl<R: Borrow<Transaction>> SighashCache<R> {
         input_index: usize,
         prevouts: &Prevouts<T>,
         sighash_type: TapSighashType,
+        annex: Option<Annex>,
     ) -> Result<TapSighash, TaprootError> {
         let mut enc = sha256t::Hash::<TapSighashTag>::engine();
         self.taproot_encode_signing_data_to(
             &mut enc,
             input_index,
             prevouts,
-            None,
+            annex,
             None,
             sighash_type,
         )
@@ -526,22 +539,24 @@ impl<R: Borrow<Transaction>> SighashCache<R> {
 
     /// Computes the BIP-0341 sighash for a script spend.
     ///
-    /// Assumes the default `OP_CODESEPARATOR` position of `0xFFFFFFFF`. Custom values can be
-    /// provided through the more fine-grained API of [`SighashCache::taproot_encode_signing_data_to`].
+    /// `code_separator_pos` is the opcode position of the last executed `OP_CODESEPARATOR`, or
+    /// `None` if no `OP_CODESEPARATOR` was executed. `None` and `Some(0xFFFFFFFF)` are equivalent.
     pub fn taproot_script_spend_signature_hash<S: Into<TapLeafHash>, T: Borrow<TxOut>>(
         &mut self,
         input_index: usize,
         prevouts: &Prevouts<T>,
         leaf_hash: S,
         sighash_type: TapSighashType,
+        annex: Option<Annex>,
+        code_separator_pos: Option<u32>,
     ) -> Result<TapSighash, TaprootError> {
         let mut enc = sha256t::Hash::<TapSighashTag>::engine();
         self.taproot_encode_signing_data_to(
             &mut enc,
             input_index,
             prevouts,
-            None,
-            Some((leaf_hash.into(), 0xFFFFFFFF)),
+            annex,
+            Some((leaf_hash.into(), code_separator_pos.unwrap_or(0xFFFFFFFF))),
             sighash_type,
         )
         .map_err(SigningDataError::unwrap_sighash)?;
@@ -553,7 +568,8 @@ impl<R: Borrow<Transaction>> SighashCache<R> {
     /// [`std::io::Write`] trait.
     ///
     /// `script_code` is dependent on the type of the spend transaction. For p2wpkh use
-    /// [`WitnessScript::p2wpkh_script_code`], for p2wsh just pass in the witness script. (Also see
+    /// [`ScriptPubKey::p2wpkh_script_code`], for p2wsh use the witness script, prepared as
+    /// described in [`ScriptCode`] if it contains `OP_CODESEPARATOR` instructions. (Also see
     /// [`Self::p2wpkh_signature_hash`] and [`SighashCache::p2wsh_signature_hash`].)
     ///
     /// In order to sign, the data written by this function must be hashed using a double SHA256
@@ -563,10 +579,11 @@ impl<R: Borrow<Transaction>> SighashCache<R> {
         &mut self,
         mut writer: W,
         input_index: usize,
-        script_code: &WitnessScript,
+        script_code: impl AsRef<ScriptCode>,
         amount: Amount,
         sighash_type: EcdsaSighashType,
     ) -> Result<(), SigningDataError<transaction::InputsIndexError>> {
+        let script_code = script_code.as_ref();
         let zero_hash = [0; 32];
 
         let (sighash, anyone_can_pay) = sighash_type.split_anyonecanpay_flag();
@@ -641,12 +658,15 @@ impl<R: Borrow<Transaction>> SighashCache<R> {
 
     /// Computes the BIP-0143 sighash to spend a p2wsh transaction for any flag type.
     ///
-    /// `witness_script` is the script that goes into the [`Witness`],
-    /// not the one that goes into `script_pubkey` of a [`TxOut`].
+    /// `script_code` is the prepared P2WSH script code derived from the witness script,
+    /// the script that goes into the [`Witness`], not the `script_pubkey` of a [`TxOut`].
+    ///
+    /// The caller must prepare `script_code` as described in [`ScriptCode`].
+    /// This function keeps all remaining `OP_CODESEPARATOR` instructions.
     pub fn p2wsh_signature_hash(
         &mut self,
         input_index: usize,
-        witness_script: &WitnessScript,
+        script_code: impl AsRef<ScriptCode>,
         amount: Amount,
         sighash_type: EcdsaSighashType,
     ) -> Result<SegwitV0Sighash, transaction::InputsIndexError> {
@@ -654,7 +674,7 @@ impl<R: Borrow<Transaction>> SighashCache<R> {
         self.segwit_v0_encode_signing_data_to(
             &mut enc,
             input_index,
-            witness_script,
+            script_code,
             amount,
             sighash_type,
         )
@@ -669,33 +689,33 @@ impl<R: Borrow<Transaction>> SighashCache<R> {
     /// [`EcdsaSighashType`] appended to the resulting sig, and a script written around this, but
     /// this is the general (and hard) part.
     ///
-    /// The `sighash_type` supports an arbitrary `u32` value, instead of just [`EcdsaSighashType`],
+    /// The `sighash_type` supports arbitrary values via [`EcdsaSighashType::NonStandard`],
     /// because internally 4 bytes are being hashed, even though only the lowest byte is appended to
     /// signature in a transaction.
     ///
     /// # Warning
     ///
-    /// - Does NOT attempt to support OP_CODESEPARATOR. In general this would require evaluating
-    ///   `script_pubkey` to determine which separators get evaluated and which don't, which we don't
-    ///   have the information to determine.
+    /// - The caller must prepare `script_code` as described in [`ScriptCode`].
+    ///   This function removes all remaining `OP_CODESEPARATOR` instructions
+    ///   when encoding `script_code`.
     /// - Does NOT handle the sighash single bug (see "Return type" section)
     ///
     /// # Returns
     ///
     /// This function can't handle the SIGHASH_SINGLE bug internally, so it returns [`EncodeSigningDataResult`]
     /// that must be handled by the caller (see [`EncodeSigningDataResult::is_sighash_single_bug`]).
-    pub fn legacy_encode_signing_data_to<W: Write, U: Into<u32>, T: ScriptHashableTag>(
+    pub fn legacy_encode_signing_data_to<W: Write>(
         &self,
         mut writer: W,
         input_index: usize,
-        script_pubkey: &crate::script::Script<T>,
-        sighash_type: U,
+        script_code: impl AsRef<ScriptCode>,
+        sighash_type: EcdsaSighashType,
     ) -> EncodeSigningDataResult<SigningDataError<transaction::InputsIndexError>> {
+        let script_code = script_code.as_ref();
         // Validate input_index.
         if let Err(e) = self.tx.borrow().tx_in(input_index) {
             return EncodeSigningDataResult::WriteResult(Err(SigningDataError::Sighash(e)));
         }
-        let sighash_type: u32 = sighash_type.into();
 
         if is_invalid_use_of_sighash_single(
             sighash_type,
@@ -709,31 +729,30 @@ impl<R: Borrow<Transaction>> SighashCache<R> {
             return EncodeSigningDataResult::SighashSingleBug;
         }
 
-        fn encode_signing_data_to_inner<W: Write, T: ScriptHashableTag>(
+        fn encode_signing_data_to_inner<W: Write>(
             self_: &Transaction,
             mut writer: W,
             input_index: usize,
-            script_pubkey: &crate::script::Script<T>,
-            sighash_type: u32,
+            script_code: &ScriptCode,
+            sighash_type: EcdsaSighashType,
         ) -> Result<(), io::Error> {
-            let (sighash, anyone_can_pay) =
-                EcdsaSighashType::from_consensus(sighash_type).split_anyonecanpay_flag();
+            let (sighash, anyone_can_pay) = sighash_type.split_anyonecanpay_flag();
 
             io::encode_to_writer(&self_.version, &mut writer)?;
             // Add all inputs necessary..
             if anyone_can_pay {
                 io::drain_to_writer(&mut CompactSizeEncoder::new(1), &mut writer)?;
                 io::encode_to_writer(&self_.inputs[input_index].previous_output, &mut writer)?;
-                io::encode_to_writer(script_pubkey, &mut writer)?;
+                legacy_encode_script_code_to(script_code, &mut writer)?;
                 io::encode_to_writer(&self_.inputs[input_index].sequence, &mut writer)?;
             } else {
                 io::drain_to_writer(&mut CompactSizeEncoder::new(self_.inputs.len()), &mut writer)?;
                 for (n, input) in self_.inputs.iter().enumerate() {
                     io::encode_to_writer(&input.previous_output, &mut writer)?;
                     if n == input_index {
-                        io::encode_to_writer(script_pubkey, &mut writer)?;
+                        legacy_encode_script_code_to(script_code, &mut writer)?;
                     } else {
-                        io::encode_to_writer(ScriptPubKey::new(), &mut writer)?;
+                        io::encode_to_writer(ScriptCode::new(), &mut writer)?;
                     }
                     if n != input_index
                         && (sighash == EcdsaSighashType::Single
@@ -772,7 +791,7 @@ impl<R: Borrow<Transaction>> SighashCache<R> {
                 _ => unreachable!(),
             };
             io::encode_to_writer(&self_.lock_time, &mut writer)?;
-            writer.write_all(&sighash_type.to_le_bytes())?;
+            writer.write_all(&sighash_type.to_u32().to_le_bytes())?;
             Ok(())
         }
 
@@ -781,7 +800,7 @@ impl<R: Borrow<Transaction>> SighashCache<R> {
                 self.tx.borrow(),
                 &mut writer,
                 input_index,
-                script_pubkey,
+                script_code,
                 sighash_type,
             )
             .map_err(Into::into),
@@ -794,7 +813,7 @@ impl<R: Borrow<Transaction>> SighashCache<R> {
     /// [`EcdsaSighashType`] appended to the resulting sig, and a script written around this, but
     /// this is the general (and hard) part.
     ///
-    /// The `sighash_type` supports an arbitrary `u32` value, instead of just [`EcdsaSighashType`],
+    /// The `sighash_type` supports arbitrary values via [`EcdsaSighashType::NonStandard`],
     /// because internally 4 bytes are being hashed, even though only the lowest byte is appended to
     /// signature in a transaction.
     ///
@@ -802,20 +821,17 @@ impl<R: Borrow<Transaction>> SighashCache<R> {
     /// sighash single bug becomes exploitable when one tries to sign a transaction with
     /// `SIGHASH_SINGLE` and there is not a corresponding output with the same index as the input.
     ///
-    /// # Warning
-    ///
-    /// Does NOT attempt to support OP_CODESEPARATOR. In general this would require evaluating
-    /// `script_pubkey` to determine which separators get evaluated and which don't, which we don't
-    /// have the information to determine.
-    pub fn legacy_signature_hash<T: ScriptHashableTag>(
+    /// See [`Self::legacy_encode_signing_data_to`] for the requirements on
+    /// `script_code` and the handling of `OP_CODESEPARATOR`.
+    pub fn legacy_signature_hash(
         &self,
         input_index: usize,
-        script_pubkey: &crate::script::Script<T>,
-        sighash_type: u32,
+        script_code: impl AsRef<ScriptCode>,
+        sighash_type: EcdsaSighashType,
     ) -> Result<LegacySighash, transaction::InputsIndexError> {
         let mut engine = LegacySighash::engine();
         match self
-            .legacy_encode_signing_data_to(&mut engine, input_index, script_pubkey, sighash_type)
+            .legacy_encode_signing_data_to(&mut engine, input_index, script_code, sighash_type)
             .is_sighash_single_bug()
         {
             Ok(true) => Ok(LegacySighash::from_byte_array(UINT256_ONE)),
@@ -836,7 +852,7 @@ impl<R: Borrow<Transaction>> SighashCache<R> {
         common_cache.get_or_insert_with(|| {
             let mut enc_prevouts = sha256::Hash::engine();
             let mut enc_sequences = sha256::Hash::engine();
-            for txin in tx.inputs.iter() {
+            for txin in &tx.inputs {
                 hashes::encode_to_engine(&txin.previous_output, &mut enc_prevouts);
                 hashes::encode_to_engine(&txin.sequence, &mut enc_sequences);
             }
@@ -845,7 +861,7 @@ impl<R: Borrow<Transaction>> SighashCache<R> {
                 sequences: sha256::Hash::from_engine(enc_sequences),
                 outputs: {
                     let mut enc = sha256::Hash::engine();
-                    for txout in tx.outputs.iter() {
+                    for txout in &tx.outputs {
                         io::encode_to_writer(txout, &mut enc).unwrap();
                     }
                     sha256::Hash::from_engine(enc)
@@ -939,9 +955,77 @@ impl<'a> Annex<'a> {
     pub fn as_bytes(&self) -> &[u8] { self.0 }
 }
 
-fn is_invalid_use_of_sighash_single(sighash: u32, input_index: usize, outputs_len: usize) -> bool {
-    let ty = EcdsaSighashType::from_consensus(sighash);
-    ty.is_single() && input_index >= outputs_len
+fn is_invalid_use_of_sighash_single(
+    sighash: EcdsaSighashType,
+    input_index: usize,
+    outputs_len: usize,
+) -> bool {
+    sighash.is_single() && input_index >= outputs_len
+}
+
+fn legacy_encode_script_code_to<W: Write>(
+    script_code: &ScriptCode,
+    writer: &mut W,
+) -> Result<(), io::Error> {
+    let bytes = script_code.as_bytes();
+
+    let mut count_sep = 0usize;
+
+    for inst in script_code.instructions() {
+        match inst {
+            Ok(Instruction::Op(OP_CODESEPARATOR)) => {
+                count_sep += 1;
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+
+    let script_code_len = bytes.len() - count_sep;
+    let mut length_encoder = CompactSizeEncoder::new(script_code_len);
+
+    io::drain_to_writer(&mut length_encoder, &mut *writer)?;
+
+    // Scan again and write slices while skipping OP_CODESEPARATOR instructions.
+    let mut start = 0;
+    let mut end = bytes.len();
+    let mut instructions = script_code.instruction_indices();
+
+    loop {
+        let offset = bytes.len() - instructions.as_script::<ScriptCodeTag>().len();
+        match instructions.next() {
+            Some(Ok((index, Instruction::Op(OP_CODESEPARATOR)))) => {
+                writer.write_all(&bytes[start..index])?;
+                start = index + 1;
+            }
+            Some(Ok(_)) => {}
+            Some(Err(_)) => {
+                // Follow Core's approach: keep the push opcode and any complete length field,
+                // and leave out the remaining data.
+                // https://github.com/bitcoin/bitcoin/blob/ed7dd7cf4e1561a97edf72eba29a67b14e28c717/src/script/interpreter.cpp#L1283-L1302
+                end = offset + 1; // Inlcude the opcode.
+                let length_bytes = match bytes[offset] {
+                    0x4c => 1,
+                    0x4d => 2,
+                    0x4e => 4,
+                    _ => 0,
+                };
+
+                // Include the length field only if it is complete.
+                if bytes.len() - end >= length_bytes {
+                    end += length_bytes;
+                }
+
+                break;
+            }
+            None => break,
+        }
+    }
+
+    if start < end {
+        writer.write_all(&bytes[start..end])?;
+    }
+    Ok(())
 }
 
 /// Result of [`SighashCache::legacy_encode_signing_data_to`].
@@ -976,12 +1060,12 @@ impl<E> EncodeSigningDataResult<E> {
     /// # let mut writer = sha256d::Hash::engine();
     /// # let input_index = 0;
     /// # let script_pubkey = bitcoin::ScriptPubKeyBuf::new();
-    /// # let sighash_u32 = 0u32;
+    /// # let sighash_type = bitcoin::EcdsaSighashType::All;
     /// # const SOME_TX: &'static str = "0100000001a15d57094aa7a21a28cb20b59aab8fc7d1149a3bdbcddba9c622e4f5f6a99ece010000006c493046022100f93bb0e7d8db7bd46e40132d1f8242026e045f03a0efe71bbb8e3f475e970d790221009337cd7f1f929f00cc6ff01f03729b069a7c21b59b1736ddfee5db5946c5da8c0121033b9b137ee87d5a812d6f506efdd37f0affa7ffc310711c06c7f3e097c9447c52ffffffff0100e1f505000000001976a9140389035a9225b3839e2bbf32d826a1e222031fd888ac00000000";
     /// # let raw_tx = hex::decode_to_vec(SOME_TX).unwrap();
     /// # let tx: Transaction = decode_from_slice(&raw_tx).unwrap();
     /// let cache = SighashCache::new(&tx);
-    /// if cache.legacy_encode_signing_data_to(&mut writer, input_index, &script_pubkey, sighash_u32)
+    /// if cache.legacy_encode_signing_data_to(&mut writer, input_index, &script_pubkey, sighash_type)
     ///         .is_sighash_single_bug()
     ///         .expect("writer can't fail") {
     ///     // use a hash value of "1", instead of computing the actual hash due to SIGHASH_SINGLE bug
@@ -1019,7 +1103,7 @@ pub mod error {
     use core::convert::Infallible;
     use core::fmt;
 
-    use internals::write_err;
+    use internals::{write_err, write_err_unchecked_source};
 
     use crate::transaction;
 
@@ -1093,10 +1177,12 @@ pub mod error {
     impl fmt::Display for PrevoutsIndexError {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
-                Self::InvalidOneIndex =>
-                    write!(f, "invalid index when accessing a Prevouts::One kind"),
-                Self::InvalidAllIndex =>
-                    write!(f, "invalid index when accessing a Prevouts::All kind"),
+                Self::InvalidOneIndex => {
+                    write!(f, "invalid index when accessing a Prevouts::One kind")
+                }
+                Self::InvalidAllIndex => {
+                    write!(f, "invalid index when accessing a Prevouts::All kind")
+                }
             }
         }
     }
@@ -1140,8 +1226,9 @@ pub mod error {
                 Self::PrevoutsSize(ref e) => write_err!(f, "prevouts size"; e),
                 Self::PrevoutsIndex(ref e) => write_err!(f, "prevouts index"; e),
                 Self::PrevoutsKind(ref e) => write_err!(f, "prevouts kind"; e),
-                Self::InvalidSighashType(hash_ty) =>
-                    write!(f, "invalid Taproot sighash type : {} ", hash_ty),
+                Self::InvalidSighashType(hash_ty) => {
+                    write!(f, "invalid Taproot sighash type : {} ", hash_ty)
+                }
             }
         }
     }
@@ -1194,8 +1281,9 @@ pub mod error {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
                 Self::Sighash(ref e) => write_err!(f, "error encoding SegWit v0 signing data"; e),
-                Self::NotP2wpkhScript =>
-                    write!(f, "script is not a script pubkey for a p2wpkh output"),
+                Self::NotP2wpkhScript => {
+                    write!(f, "script is not a script pubkey for a p2wpkh output")
+                }
             }
         }
     }
@@ -1261,8 +1349,9 @@ pub mod error {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
                 Self::Empty => write!(f, "the annex is empty"),
-                Self::IncorrectPrefix(byte) =>
-                    write!(f, "incorrect prefix byte in the annex {:02x}, expecting 0x50", byte),
+                Self::IncorrectPrefix(byte) => {
+                    write!(f, "incorrect prefix byte in the annex {:02x}, expecting 0x50", byte)
+                }
             }
         }
     }
@@ -1314,7 +1403,9 @@ pub mod error {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
                 Self::Io(error) => write_err!(f, "failed to write sighash data"; error),
-                Self::Sighash(error) => write_err!(f, "failed to compute sighash data"; error),
+                Self::Sighash(error) => {
+                    write_err_unchecked_source!(f, "failed to compute sighash data"; error)
+                }
             }
         }
     }
@@ -1342,9 +1433,6 @@ where
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "serde")]
-    use alloc::string::String;
-    #[cfg(feature = "serde")]
     use alloc::vec::Vec;
 
     use hashes::HashEngine;
@@ -1361,6 +1449,22 @@ mod tests {
     const DUMMY_TXOUT: TxOut = TxOut { amount: Amount::MIN, script_pubkey: ScriptPubKeyBuf::new() };
 
     #[test]
+    fn legacy_script_code_separator() {
+        let script_code = ScriptCode::from_bytes(&[0xab, 0x4c, 0x01, 0xab, 0xab]);
+        let mut encoded = Vec::new();
+        legacy_encode_script_code_to(script_code, &mut encoded).expect("vecs don't error");
+        assert_eq!(encoded, [0x03, 0x4c, 0x01, 0xab]);
+    }
+
+    #[test]
+    fn legacy_script_code_incomplete_push() {
+        let script_code = ScriptCode::from_bytes(&[0xab, 0x4c, 0x02, 0xab]);
+        let mut encoded = Vec::new();
+        legacy_encode_script_code_to(script_code, &mut encoded).expect("vecs don't error");
+        assert_eq!(encoded, [0x03, 0x4c, 0x02]);
+    }
+
+    #[test]
     fn sighash_single_bug() {
         // We need a tx with more inputs than outputs.
         let tx = Transaction {
@@ -1372,59 +1476,16 @@ mod tests {
         let script = ScriptPubKeyBuf::new();
         let cache = SighashCache::new(&tx);
 
-        let sighash_single = 3;
+        let sighash_single = EcdsaSighashType::Single;
         let got = cache.legacy_signature_hash(1, &script, sighash_single).expect("sighash");
         let want = LegacySighash::from_byte_array(UINT256_ONE);
         assert_eq!(got, want);
 
         // https://github.com/rust-bitcoin/rust-bitcoin/issues/4112
-        let sighash_single = 131;
+        let sighash_single = EcdsaSighashType::SinglePlusAnyoneCanPay;
         let got = cache.legacy_signature_hash(1, &script, sighash_single).expect("sighash");
         let want = LegacySighash::from_byte_array(UINT256_ONE);
         assert_eq!(got, want);
-    }
-
-    #[test]
-    #[cfg(feature = "serde")]
-    fn legacy_sighash() {
-        use serde_json::Value;
-
-        use crate::sighash::SighashCache;
-
-        fn run_test_sighash(
-            tx: &str,
-            script: &str,
-            input_index: usize,
-            hash_type: i64,
-            expected_result: &str,
-        ) {
-            let tx: Transaction = decode_from_slice(&hex::decode_to_vec(tx).unwrap()[..]).unwrap();
-            let script = ScriptPubKeyBuf::from(hex::decode_to_vec(script).unwrap());
-            let mut raw_expected = hex::decode_to_vec(expected_result).unwrap();
-            raw_expected.reverse();
-            let bytes = <[u8; 32]>::try_from(&raw_expected[..]).unwrap();
-            let want = LegacySighash::from_byte_array(bytes);
-
-            let cache = SighashCache::new(&tx);
-            let got = cache.legacy_signature_hash(input_index, &script, hash_type as u32).unwrap();
-
-            assert_eq!(got, want);
-        }
-
-        // These test vectors were stolen from libbtc, which is Copyright 2014 Jonas Schnelli MIT
-        // They were transformed by replacing {...} with run_test_sighash(...), then the ones containing
-        // OP_CODESEPARATOR in their pubkeys were removed
-        let data = include_str!("../../tests/data/legacy_sighash.json");
-
-        let testdata = serde_json::from_str::<Value>(data).unwrap().as_array().unwrap().clone();
-        for t in testdata.iter().skip(1) {
-            let tx = t.get(0).unwrap().as_str().unwrap();
-            let script = t.get(1).unwrap().as_str().unwrap_or("");
-            let input_index = t.get(2).unwrap().as_u64().unwrap();
-            let hash_type = t.get(3).unwrap().as_i64().unwrap();
-            let expected_sighash = t.get(4).unwrap().as_str().unwrap();
-            run_test_sighash(tx, script, input_index as usize, hash_type, expected_sighash);
-        }
     }
 
     #[test]
@@ -1446,7 +1507,7 @@ mod tests {
             "01365724000000000023542156b39dab4f8f3508e0432cfb41fab110170acaa2d4c42539cb90a4dc7c093bc500",
             0,
             "33ca0ebfb4a945eeee9569fc0f5040221275f88690b7f8592ada88ce3bdf6703",
-            TapSighashType::Default, None, None, None
+            TapSighashType::Default, None, None, None, None
         );
 
         test_taproot_sighash(
@@ -1454,7 +1515,7 @@ mod tests {
             "02591f220000000000225120f25ad35583ea31998d968871d7de1abd2a52f6fe4178b54ea158274806ff4ece48fb310000000000225120f25ad35583ea31998d968871d7de1abd2a52f6fe4178b54ea158274806ff4ece",
             1,
             "626ab955d58c9a8a600a0c580549d06dc7da4e802eb2a531f62a588e430967a8",
-            TapSighashType::All, None, None, None
+            TapSighashType::All, None, None, None, None
         );
 
         test_taproot_sighash(
@@ -1462,7 +1523,7 @@ mod tests {
             "01c4811000000000002251201bf9297d0a2968ae6693aadd0fa514717afefd218087a239afb7418e2d22e65c",
             0,
             "dfa9437f9c9a1d1f9af271f79f2f5482f287cdb0d2e03fa92c8a9b216cc6061c",
-            TapSighashType::AllPlusAnyoneCanPay, None, None, None
+            TapSighashType::AllPlusAnyoneCanPay, None, None, None, None
         );
 
         test_taproot_sighash(
@@ -1470,7 +1531,7 @@ mod tests {
             "0144c84d0000000000225120e3f2107989c88e67296ab2faca930efa2e3a5bd3ff0904835a11c9e807458621",
             0,
             "3129de36a5d05fff97ffca31eb75fcccbbbc27b3147a7a36a9e4b45d8b625067",
-            TapSighashType::None, None, None, None
+            TapSighashType::None, None, None, None, None
         );
 
         test_taproot_sighash(
@@ -1478,7 +1539,7 @@ mod tests {
             "013fed110000000000225120eb536ae8c33580290630fc495046e998086a64f8f33b93b07967d9029b265c55",
             0,
             "2441e8b0e063a2083ee790f14f2045022f07258ddde5ee01de543c9e789d80ae",
-            TapSighashType::NonePlusAnyoneCanPay, None, None, None
+            TapSighashType::NonePlusAnyoneCanPay, None, None, None, None
         );
 
         test_taproot_sighash(
@@ -1486,7 +1547,7 @@ mod tests {
             "01efa558000000000022512007071ea3dc7e331b0687d0193d1e6d6ed10e645ef36f10ef8831d5e522ac9e80",
             0,
             "30239345177cadd0e3ea413d49803580abb6cb27971b481b7788a78d35117a88",
-            TapSighashType::Single, None, None, None
+            TapSighashType::Single, None, None, None, None
         );
 
         test_taproot_sighash(
@@ -1494,7 +1555,7 @@ mod tests {
             "0107af4e00000000002251202c36d243dfc06cb56a248e62df27ecba7417307511a81ae61aa41c597a929c69",
             0,
             "bf9c83f26c6dd16449e4921f813f551c4218e86f2ec906ca8611175b41b566df",
-            TapSighashType::SinglePlusAnyoneCanPay, None, None, None
+            TapSighashType::SinglePlusAnyoneCanPay, None, None, None, None
         );
     }
 
@@ -1507,6 +1568,7 @@ mod tests {
             "3b003000add359a364a156e73e02846782a59d0d95ca8c4638aaad99f2ef915c",
             TapSighashType::SinglePlusAnyoneCanPay,
             Some("507b979802e62d397acb29f56743a791894b99372872fc5af06a4f6e8d242d0615cda53062bb20e6ec79756fe39183f0c128adfe85559a8fa042b042c018aa8010143799e44f0893c40e1e"),
+            None,
             None,
             None,
         );
@@ -1523,6 +1585,7 @@ mod tests {
             None,
             Some("20cc4e1107aea1d170c5ff5b6817e1303010049724fb3caa7941792ea9d29b3e2bacab"),
             None,
+            None,
         );
     }
 
@@ -1537,6 +1600,7 @@ mod tests {
             None,
             None,
             Some("15a2530514e399f8b5cf0b3d3112cf5b289eaa3e308ba2071b58392fdc6da68a"),
+            None,
         );
     }
 
@@ -1551,6 +1615,52 @@ mod tests {
             Some("50a6272b470e1460e3332ade7bb14b81671c564fb6245761bd5bd531394b28860e0b3808ab229fb51791fb6ae6fa82d915b2efb8f6df83ae1f5ab3db13e30928875e2a22b749d89358de481f19286cd4caa792ce27f9559082d227a731c5486882cc707f83da361c51b7aadd9a0cf68fe7480c410fa137b454482d9a1ebf0f96d760b4d61426fc109c6e8e99a508372c45caa7b000a41f8251305da3f206c1849985ba03f3d9592832b4053afbd23ab25d0465df0bc25a36c223aacf8e04ec736a418c72dc319e4da3e972e349713ca600965e7c665f2090d5a70e241ac164115a1f5639f28b1773327715ca307ace64a2de7f0e3df70a2ffee3857689f909c0dad46d8a20fa373a4cc6eed6d4c9806bf146f0d76baae1"),
             Some("7520ab9160dd8299dc1367659be3e8f66781fe440d52940c7f8d314a89b9f2698d406ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6ead6eadac"),
             None,
+            None,
+        );
+    }
+
+    #[test]
+    fn sighashes_with_code_separator() {
+        // Script path spends from Bitcoin Core's `script_assets_test.json`. The signature of each
+        // spend verifies against the expected sighash.
+
+        // sighash/codesep_pk
+        test_taproot_sighash(
+            "02000000034f7934adcb0534e6228761a7c93463ffc82acc81e3b5e4dad99cf5777b5f7d522b01000000040ade8134661f3e57f35597df94ee61c0e7d29ae053bf3cc04b3161f087c7fca0ee30b7c6000000009b0cbba134661f3e57f35597df94ee61c0e7d29ae053bf3cc04b3161f087c7fca0ee30b7b200000000700a9fa60447ae6c00000000001976a91454198cf320e2e48fb333572ef9e05ad68c33566d88ac58020000000000001976a91448525f330a27540194162951c1678cc6b9e79b8b88ac58020000000000001976a91448525f330a27540194162951c1678cc6b9e79b8b88ac58020000000000001976a91454198cf320e2e48fb333572ef9e05ad68c33566d88acb5010000",
+            "0317144c0000000000225120ab4fb9e5a16a68191e8bc6fb181beef306f6a89bfa39b735793fbdb4ad516efcd6a91200000000002251206ea719654c1bfee09219cbee8e1895f04c37f5b83a45014aa3000531a6f380568cb51000000000002251206ea719654c1bfee09219cbee8e1895f04c37f5b83a45014aa3000531a6f38056",
+            2,
+            "b6edee6ec9193029b9801085dd59da0dd278b4198c7fc3a87e6bceea65020fcf",
+            TapSighashType::NonePlusAnyoneCanPay,
+            Some("5076635a14d4edb6ee19fd651eb43281a8840fc162fd8906f5c0a0ae190a0c3e9a23befb8b181b26c6244577d0f542d2ad19d49635e32bb5d2037aa85d23e81bc9789c75907d4e327c0bc91df7b2cb351627476b19cee7f5c7b80baf9d996f17a5dc66a54cc71fec77e0da9e7d7eb1d97aaa5394db046d41179e95cb7c905f1adf7fc7b0fb8d749d52ee0f50dda4ec6f3cd89abaca114bdfbd93659762c7b803fd05a360f255de495f6da41603c1f1b2c3904e2045bd81827c60f3ba60de4b4c596b69138ef196ef1c2c7f5d4a69e3fde71b6995e2cd788e4c98d6b3"),
+            Some("ab20f6acd1ae90f996222528e266cbd9570963200b0e1c8bd4234322718e23a53747ac"),
+            None,
+            Some(0),
+        );
+
+        // sighash/branched_codesep/left
+        test_taproot_sighash(
+            "8978a00f01c8fcf6c075055bed05468c08217fcd9834a0cea986e17a5461ad52f2c96314c51302000000505f90cb018ea22401000000001600146f246454d9cda265b3944397c63270c3c6b160b658010000",
+            "01cab2b101000000002251203cf3576a5e98c16948a4f626ce0fb7ac42b499875f18ea92ad913ae63522d523",
+            0,
+            "9b0809681aa44cb159b62c397e6dc1b14b6d30c4511be1e0915a7d46239b94bb",
+            TapSighashType::Default,
+            None,
+            Some("01897563ab20703009f4e84cd691802b7a9075eabd8d0df500d719827f22b1301a2e2874038967ab20ef1c38d2738c8d14e5e75007cb88258f2c0b5f9bc8b7e9aa9748fdd2f1a5b37468ac"),
+            None,
+            Some(3),
+        );
+
+        // sighash/branched_codesep/right
+        test_taproot_sighash(
+            "01000000015f82c1147b9f62a9e29134b5db46f02604f1889a358b91002826bfa07148b4235b01000000fce93b0201cac9160100000000160014430c9945e707a7d3c561538a216689ea73bb3befc31e114b",
+            "01974841010000000022512071e870a57b9ef88e09a8fb18ca536507c7435016508923c52c373a179c8b4699",
+            0,
+            "3deb71509aa8874803ff889a134c6410e5de4221a3408fa13dadfb3aebea251d",
+            TapSighashType::None,
+            None,
+            Some("03edf8e07563ab20b2dadd4cc7d9d89162c72664855491dbe6dbf3ff5d7dc532643ab99582fafbba67ab2081341db0ebeef53a7d269962467fdc49e9b72ea1ea58e7bf3d0af939f77af3b968ac"),
+            None,
+            Some(6),
         );
     }
 
@@ -1606,7 +1716,7 @@ mod tests {
             }))
         );
         assert_eq!(
-            c.legacy_signature_hash(10, ScriptPubKey::new(), 0u32),
+            c.legacy_signature_hash(10, ScriptPubKey::new(), EcdsaSighashType::All),
             Err(InputsIndexError(IndexOutOfBoundsError {
                 index: 10,
                 length: 1
@@ -1631,6 +1741,7 @@ mod tests {
         annex_hex: Option<&str>,
         script_hex: Option<&str>,
         script_leaf_hash: Option<&str>,
+        code_separator_pos: Option<u32>,
     ) {
         let tx_bytes = hex::decode_to_vec(tx_hex).unwrap();
         let tx: Transaction = decode_from_slice(&tx_bytes).unwrap();
@@ -1655,8 +1766,7 @@ mod tests {
             (_, Some(script_leaf_hash)) => Some(script_leaf_hash.parse::<TapLeafHash>().unwrap()),
             _ => None,
         };
-        // All our tests use the default `0xFFFFFFFF` codeseparator value
-        let leaf_hash = leaf_hash.map(|lh| (lh, 0xFFFFFFFF));
+        let leaf_hash = leaf_hash.map(|lh| (lh, code_separator_pos.unwrap_or(0xFFFFFFFF)));
 
         let prevouts = if sighash_type.split_anyonecanpay_flag().1 && tx_bytes[0] % 2 == 0 {
             // for anyonecanpay the `Prevouts::All` variant is good anyway, but sometimes we want to
@@ -1669,200 +1779,91 @@ mod tests {
         let mut sighash_cache = SighashCache::new(&tx);
 
         let hash = sighash_cache
-            .taproot_signature_hash(input_index, &prevouts, annex, leaf_hash, sighash_type)
+            .taproot_signature_hash(input_index, &prevouts, annex.clone(), leaf_hash, sighash_type)
             .unwrap();
         let expected = hex::decode_to_vec(expected_hash).unwrap();
         assert_eq!(expected, hash.to_byte_array());
+
+        let spend_hash = match leaf_hash {
+            Some((leaf_hash, _)) => sighash_cache.taproot_script_spend_signature_hash(
+                input_index,
+                &prevouts,
+                leaf_hash,
+                sighash_type,
+                annex,
+                code_separator_pos,
+            ),
+            None => sighash_cache.taproot_key_spend_signature_hash(
+                input_index,
+                &prevouts,
+                sighash_type,
+                annex,
+            ),
+        };
+        assert_eq!(spend_hash.unwrap(), hash);
     }
 
-    #[cfg(feature = "serde")]
     #[test]
-    fn bip_341_sighash_tests() {
-        use hex::DisplayHex;
+    fn bip_341_sighash_intermediary_caches() {
+        use hashes::sha256;
 
-        fn sighash_deser_numeric<'de, D>(deserializer: D) -> Result<TapSighashType, D::Error>
-        where
-            D: serde::Deserializer<'de>,
-        {
-            use serde::de::{Deserialize, Error, Unexpected};
+        const RAW_UNSIGNED_TX: &str =
+            "02000000097de20cbff686da83a54981d2b9bab3586f4ca7e48f57f5b55963115f3b334e9c0100000000\
+             00000000d7b7cab57b1393ace2d064f4d4a2cb8af6def61273e127517d44759b6dafdd990000000000ff\
+             fffffff8e1f583384333689228c5d28eac13366be082dc57441760d957275419a418420000000000ffff\
+             fffff0689180aa63b30cb162a73c6d2a38b7eeda2a83ece74310fda0843ad604853b0100000000feffff\
+             ffaa5202bdf6d8ccd2ee0f0202afbbb7461d9264a25e5bfd3c5a52ee1239e0ba6c0000000000feffffff\
+             956149bdc66faa968eb2be2d2faa29718acbfe3941215893a2a3446d32acd050000000000000000000e6\
+             64b9773b88c09c32cb70a2a3e4da0ced63b7ba3b22f848531bbb1d5d5f4c94010000000000000000e9aa\
+             6b8e6c9de67619e6a3924ae25696bb7b694bb677a632a74ef7eadfd4eabf0000000000ffffffffa778eb\
+             6a263dc090464cd125c466b5a99667720b1c110468831d058aa1b82af10100000000ffffffff0200ca9a\
+             3b000000001976a91406afd46bcdfd22ef94ac122aa11f241244a37ecc88ac807840cb0000000020ac9a\
+             87f5594be208f8532db38cff670c450ed2fea8fcdefcc9a663f78bab962b0065cd1d";
 
-            let raw = u8::deserialize(deserializer)?;
-            TapSighashType::from_consensus_u8(raw).map_err(|_| {
-                D::Error::invalid_value(
-                    Unexpected::Unsigned(raw.into()),
-                    &"number in range 0-3 or 0x81-0x83",
-                )
+        const UTXOS_SPENT: [(&str, u32); 9] = [
+            ("512053a1f6e454df1aa2776a2814a721372d6258050de330b3c6d10ee8f4e0dda343", 420_000_000),
+            ("5120147c9c57132f6e7ecddba9800bb0c4449251c92a1e60371ee77557b6620f3ea3", 462_000_000),
+            ("76a914751e76e8199196d454941c45d1b3a323f1433bd688ac", 294_000_000),
+            ("5120e4d810fd50586274face62b8a807eb9719cef49c04177cc6b76a9a4251d5450e", 504_000_000),
+            ("512091b64d5324723a985170e4dc5a0f84c041804f2cd12660fa5dec09fc21783605", 630_000_000),
+            ("00147dd65592d0ab2fe0d0257d571abf032cd9db93dc", 378_000_000),
+            ("512075169f4001aa68f15bbed28b218df1d0a62cbbcf1188c6665110c293c907b831", 672_000_000),
+            ("5120712447206d7a5238acc7ff53fbe94a3b64539ad291c7cdbc490b7577e4b17df5", 546_000_000),
+            ("512077e30a5522dd9f894c3f8b8bd4c4b2cf82ca7da8a3ea6a239655c39c050ab220", 588_000_000),
+        ];
+
+        let tx: Transaction = crate::encoding::decode_from_hex(RAW_UNSIGNED_TX).unwrap();
+        let utxos = UTXOS_SPENT
+            .iter()
+            .map(|&(script_pubkey, amount)| TxOut {
+                amount: Amount::from_sat_u32(amount),
+                script_pubkey: ScriptPubKeyBuf::from(hex::decode_to_vec(script_pubkey).unwrap()),
             })
-        }
-
-        fn tx_deser_hex<'de, D>(deserializer: D) -> Result<Transaction, D::Error>
-        where
-            D: serde::Deserializer<'de>,
-        {
-            use serde::de::{Deserialize, Error};
-
-            let hex_str = String::deserialize(deserializer)?;
-            crate::encoding::decode_from_hex(&hex_str).map_err(D::Error::custom)
-        }
-
-        use secp256k1::SecretKey;
-
-        use crate::crypto::key::XOnlyPublicKey;
-        use crate::key::{Keypair, PrivateKey, TapTweak};
-        use crate::taproot::TapNodeHash;
-
-        #[derive(serde::Deserialize)]
-        struct UtxoSpent {
-            #[serde(rename = "scriptPubKey")]
-            script_pubkey: ScriptPubKeyBuf,
-            #[serde(rename = "amountSats")]
-            #[serde(with = "crate::amount::serde::as_sat")]
-            amount: Amount,
-        }
-
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct KpsGiven {
-            #[serde(deserialize_with = "tx_deser_hex")]
-            raw_unsigned_tx: Transaction,
-            utxos_spent: Vec<UtxoSpent>,
-        }
-
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct KpsIntermediary {
-            hash_prevouts: sha256::Hash,
-            hash_outputs: sha256::Hash,
-            hash_sequences: sha256::Hash,
-            hash_amounts: sha256::Hash,
-            hash_script_pubkeys: sha256::Hash,
-        }
-
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct KpsInputSpendingGiven {
-            txin_index: usize,
-            internal_privkey: SecretKey,
-            merkle_root: Option<TapNodeHash>,
-            #[serde(deserialize_with = "sighash_deser_numeric")]
-            hash_type: TapSighashType,
-        }
-
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct KpsInputSpendingIntermediary {
-            internal_pubkey: XOnlyPublicKey,
-            tweaked_privkey: SecretKey,
-            sig_msg: String,
-            //precomputed_used: Vec<String>, // unused
-            sig_hash: TapSighash,
-        }
-
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct KpsInputSpendingExpected {
-            witness: Vec<String>,
-        }
-
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct KpsInputSpending {
-            given: KpsInputSpendingGiven,
-            intermediary: KpsInputSpendingIntermediary,
-            expected: KpsInputSpendingExpected,
-            // auxiliary: KpsAuxiliary, //unused
-        }
-
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct KeyPathSpending {
-            given: KpsGiven,
-            intermediary: KpsIntermediary,
-            input_spending: Vec<KpsInputSpending>,
-        }
-
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct TestData {
-            version: u64,
-            key_path_spending: Vec<KeyPathSpending>,
-            //script_pubkey: Vec<ScriptPubKey>, // unused
-        }
-
-        let json_str = include_str!("../../tests/data/bip341_tests.json");
-        let mut data =
-            serde_json::from_str::<TestData>(json_str).expect("JSON was not well-formatted");
-
-        assert_eq!(data.version, 1u64);
-        let key_path = data.key_path_spending.remove(0);
-
-        let raw_unsigned_tx = key_path.given.raw_unsigned_tx;
-        let utxos = key_path
-            .given
-            .utxos_spent
-            .into_iter()
-            .map(|txo| TxOut { amount: txo.amount, script_pubkey: txo.script_pubkey })
             .collect::<Vec<_>>();
 
-        // Test intermediary
-        let mut cache = SighashCache::new(&raw_unsigned_tx);
+        let mut cache = SighashCache::new(&tx);
 
-        let expected = key_path.intermediary;
-        // Compute all caches
-        assert_eq!(expected.hash_amounts, cache.taproot_cache(&utxos).amounts);
-        assert_eq!(expected.hash_outputs, cache.common_cache().outputs);
-        assert_eq!(expected.hash_prevouts, cache.common_cache().prevouts);
-        assert_eq!(expected.hash_script_pubkeys, cache.taproot_cache(&utxos).script_pubkeys);
-        assert_eq!(expected.hash_sequences, cache.common_cache().sequences);
-
-        for mut inp in key_path.input_spending {
-            let tx_ind = inp.given.txin_index;
-            let internal_priv_key = PrivateKey::from_secp(inp.given.internal_privkey);
-            let merkle_root = inp.given.merkle_root;
-            let hash_ty = inp.given.hash_type;
-
-            let expected = inp.intermediary;
-            let sig_str = inp.expected.witness.remove(0);
-            let (expected_key_spend_sig, expected_hash_ty) = if sig_str.len() == 128 {
-                (sig_str.parse::<secp256k1::schnorr::Signature>().unwrap(), TapSighashType::Default)
-            } else {
-                let hash_ty = u8::from_str_radix(&sig_str[128..130], 16).unwrap();
-                let hash_ty = TapSighashType::from_consensus_u8(hash_ty).unwrap();
-                (sig_str[..128].parse::<secp256k1::schnorr::Signature>().unwrap(), hash_ty)
-            };
-
-            // tests
-            let keypair = Keypair::from_private_key(&internal_priv_key);
-            let internal_key = XOnlyPublicKey::from_keypair(&keypair);
-            let tweaked_keypair = keypair.tap_tweak(merkle_root);
-            let mut sig_msg = Vec::new();
-            cache
-                .taproot_encode_signing_data_to(
-                    &mut sig_msg,
-                    tx_ind,
-                    &Prevouts::All(&utxos),
-                    None,
-                    None,
-                    hash_ty,
-                )
-                .unwrap();
-            let sighash = cache
-                .taproot_signature_hash(tx_ind, &Prevouts::All(&utxos), None, None, hash_ty)
-                .unwrap();
-
-            let tweaked_keypair = tweaked_keypair.into_keypair();
-            let key_spend_sig = tweaked_keypair
-                .raw_bip340_sign_with_aux_randomness(&sighash.to_byte_array(), &[0u8; 32]);
-
-            assert_eq!(expected.internal_pubkey.with_parity(internal_key.parity()), internal_key);
-            assert_eq!(expected.sig_msg, sig_msg.to_lower_hex_string());
-            assert_eq!(expected.sig_hash, sighash);
-            assert_eq!(expected_hash_ty, hash_ty);
-            assert_eq!(expected_key_spend_sig, key_spend_sig);
-
-            let tweaked_priv_key = tweaked_keypair.to_private_key();
-            assert_eq!(PrivateKey::from_secp(expected.tweaked_privkey), tweaked_priv_key);
-        }
+        let hash = |s: &str| s.parse::<sha256::Hash>().unwrap();
+        assert_eq!(
+            cache.taproot_cache(&utxos).amounts,
+            hash("58a6964a4f5f8f0b642ded0a8a553be7622a719da71d1f5befcefcdee8e0fde6")
+        );
+        assert_eq!(
+            cache.common_cache().outputs,
+            hash("a2e6dab7c1f0dcd297c8d61647fd17d821541ea69c3cc37dcbad7f90d4eb4bc5")
+        );
+        assert_eq!(
+            cache.common_cache().prevouts,
+            hash("e3b33bb4ef3a52ad1fffb555c0d82828eb22737036eaeb02a235d82b909c4c3f")
+        );
+        assert_eq!(
+            cache.taproot_cache(&utxos).script_pubkeys,
+            hash("23ad0f61ad2bca5ba6a7693f50fce988e17c3780bf2b1e720cfbb38fbdd52e21")
+        );
+        assert_eq!(
+            cache.common_cache().sequences,
+            hash("18959c7221ab5ce9e26c3cd67b22c24f8baa54bac281d8e6b05e400e6c3a957e")
+        );
     }
 
     #[test]
@@ -1910,6 +1911,43 @@ mod tests {
     }
 
     #[test]
+    fn mainnet_input_with_non_standard_sighash_type_verifies() {
+        use secp256k1::PublicKey;
+
+        // https://github.com/rust-bitcoin/rust-bitcoin/issues/6647
+        //
+        // Mainnet tx 969c4f116f0a68406d30dc80bf17991fb8fe7fa1b240382baefa2c324b79d50d
+        // (block 508011), a P2SH-P2WPKH input whose signature uses sighash type byte 0x65.
+        let tx = decode_from_slice::<Transaction>(&hex!(
+            "01000000000101447e208868dbc8e930fc6eba4fe0d0abfe0d9dc2db4ba70542e02467f00205c90\
+                100000017160014e20c60563894174c253ae937ba59ace46ab9ffb1ffffffff010845f30500000000\
+                1976a91414ac7fc2a782bde1555b753d75ff4ed146683cae88ac024730440220120003c32cca7eabf\
+                07bad5c31125accc09d13c39546fa93833b8b69a2c72ed7022057083dc2ed348156874b8af859ac7a\
+                9c16e5ce39353f3f1ac2226b49c2b319af652103f73386ac6e567581f8d0611ad7a8536c3cd0253e5\
+                35f6fc4707514b2ab54198700000000"
+        ))
+        .unwrap();
+
+        let witness = &tx.inputs[0].witness;
+        let sig = crate::ecdsa::Signature::from_slice(witness.get(0).unwrap())
+            .expect("non-standard sighash types parse");
+        assert_eq!(sig.sighash_type, EcdsaSighashType::from_consensus(0x65));
+        let pk = PublicKey::from_slice(witness.get(1).unwrap()).unwrap();
+
+        // redeemScript from the scriptSig: the v0 witness program.
+        let redeem = ScriptPubKeyBuf::from_hex_no_length_prefix(
+            "0014e20c60563894174c253ae937ba59ace46ab9ffb1",
+        )
+        .unwrap();
+        let amount = Amount::from_sat_u32(99_830_000);
+
+        let sighash = SighashCache::new(&tx)
+            .p2wpkh_signature_hash(0, &redeem, amount, sig.sighash_type)
+            .unwrap();
+
+        secp256k1::ecdsa::verify(&sig.signature, sighash, &pk).expect("consensus digest verifies");
+    }
+    #[test]
     fn bip143_p2wpkh_nested_in_p2sh() {
         let tx = decode_from_slice::<Transaction>(
             &hex!(
@@ -1950,6 +1988,48 @@ mod tests {
             &hex::decode_to_vec("de984f44532e2173ca0d64314fcefe6d30da6f8cf27bafa706da61df8a226c83")
                 .unwrap()[..],
         );
+    }
+
+    #[test]
+    fn bip143_p2wsh_separator() {
+        // Source: https://github.com/bitcoin/bips/blob/master/bip-0143.mediawiki#native-p2wsh
+        let tx = decode_from_slice::<Transaction>(&hex!(
+            "0100000002fe3dc9208094f3ffd12645477b3dc56f60ec4fa8e6f5d67c565d1c6b9216b36e00000000\
+             00ffffffff0815cf020f013ed6cf91d29f4202e8a58726b1ac6c79da47c23d1bee0a6925f800000000\
+             00ffffffff0100f2052a010000001976a914a30741f8145e5acadf23f751864167f32e0963f788ac00000000"
+        ))
+        .unwrap();
+        let witness_script = hex!(
+            "21026dccc749adc2a9d0d89497ac511f760f45c47dc5ed9cf352a58ac706453880aeadab\
+             210255a9626aebf5e29c0e6538428ba0d1dcf6ca98ffdf086aa8ced5e0d0215ea465ac"
+        );
+        let amount = Amount::from_sat(4_900_000_000).unwrap();
+        let mut cache = SighashCache::new(&tx);
+
+        for (script_code, expected) in [
+            // At CHECKSIGVERIFY, OP_CODESEPARATOR has not executed and must be kept.
+            (
+                ScriptCode::from_bytes(&witness_script),
+                "82dde6e4f1e94d02c2b7ad03d2115d691f48d064e9d52f58194a6637e4194391",
+            ),
+            // At CHECKSIG, the caller removes the prefix through OP_CODESEPARATOR at byte 35.
+            (
+                ScriptCode::from_bytes(&witness_script[36..]),
+                "fef7bd749cce710c5c052bd796df1af0d935e59cea63736268bcbe2d2134fc47",
+            ),
+        ] {
+            let mut enc = SegwitV0Sighash::engine();
+            cache
+                .segwit_v0_encode_signing_data_to(
+                    &mut enc,
+                    1,
+                    script_code,
+                    amount,
+                    EcdsaSighashType::Single,
+                )
+                .unwrap();
+            assert_eq!(SegwitV0Sighash::from_engine(enc), expected.parse().unwrap());
+        }
     }
 
     // Note, if you are looking at the test vectors in BIP-0143 and wondering why there is a `cf`

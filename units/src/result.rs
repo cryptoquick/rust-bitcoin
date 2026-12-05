@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! Provides a monadic type returned by mathematical operations (`core::ops`).
+//! Provides a monadic type returned by mathematical operations ([`core::ops`]).
 
 use core::convert::Infallible;
 use core::{fmt, ops};
@@ -9,7 +9,7 @@ use core::{fmt, ops};
 use arbitrary::{Arbitrary, Unstructured};
 use NumOpResult as R;
 
-use crate::{Amount, FeeRate, SignedAmount, Weight};
+use crate::{Amount, BlockHeightInterval, BlockMtpInterval, FeeRate, SignedAmount, Weight};
 
 #[rustfmt::skip]                // Keep public re-exports separate.
 #[doc(no_inline)]
@@ -21,12 +21,12 @@ pub use self::error::NumOpError;
 /// [`core::result::Result`] but implements mathematical operations (e.g. [`core::ops::Add`]) so that
 /// math operations can be chained ergonomically. This is very similar to how `NaN` works.
 ///
-/// `NumOpResult` is a monadic type that contains `Valid` and `Error` (similar to `Ok` and `Err`).
-/// It supports a subset of functions similar to `Result` (e.g. `unwrap`).
+/// [`NumOpResult`] is a monadic type that contains [`Valid`] and [`Error`] (similar to [`Ok`] and
+/// [`Err`]). It supports a subset of functions similar to [`Result`] (e.g. [`unwrap`]).
 ///
 /// # Examples
 ///
-/// The `NumOpResult` type provides protection against overflow and div-by-zero.
+/// The [`NumOpResult`] type provides protection against overflow and div-by-zero.
 ///
 /// ### Overflow protection
 ///
@@ -54,9 +54,9 @@ pub use self::error::NumOpError;
 /// # Ok::<_, amount::OutOfRangeError>(())
 /// ```
 ///
-/// ### Divide-by-zero (overflow in `Div` or `Rem`)
+/// ### Failure in chained operations
 ///
-/// In some instances one may wish to differentiate div-by-zero from overflow.
+/// In some instances one may wish to differentiate one math op failure from another.
 ///
 /// ```
 /// # use bitcoin_units::{Amount, FeeRate, NumOpResult, result::NumOpError};
@@ -64,18 +64,18 @@ pub use self::error::NumOpError;
 /// let a = Amount::from_sat(123).expect("valid amount");
 /// let b = Amount::from_sat(467).expect("valid amount");
 /// // Fee rate for transaction.
-/// let fee_rate = FeeRate::from_sat_per_vb(1);
+/// let fee_rate = FeeRate::from_sat_per_vb_u32(1);
 ///
 /// // Somewhat contrived example to show addition operator chained with division.
 /// let max_fee = a + b;
 /// let _fee = match max_fee / fee_rate {
 ///     NumOpResult::Valid(fee) => fee,
-///     NumOpResult::Error(e) if e.is_div_by_zero() => {
-///         // Do something when div by zero.
+///     NumOpResult::Error(e) if e.operation().is_division() => {
+///         // Do something when division fails (div by zero or perhaps MIN / -1).
 ///         return Err(e);
 ///     },
 ///     NumOpResult::Error(e) => {
-///         // We separate div-by-zero from overflow in case it needs to be handled separately.
+///         // And something else if the addition overflowed.
 ///         //
 ///         // This branch could be hit since `max_fee` came from some previous calculation. And if
 ///         // an input to that calculation was from the user then overflow could be an attack vector.
@@ -84,6 +84,12 @@ pub use self::error::NumOpError;
 /// };
 /// # Ok::<_, NumOpError>(())
 /// ```
+///
+/// If both operands of a binary op are already [`Error`], only the left-hand error is returned.
+///
+/// [`Valid`]: NumOpResult::Valid
+/// [`Error`]: NumOpResult::Error
+/// [`unwrap`]: NumOpResult::unwrap
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[must_use]
 pub enum NumOpResult<T> {
@@ -94,7 +100,7 @@ pub enum NumOpResult<T> {
 }
 
 impl<T> NumOpResult<T> {
-    /// Maps a `NumOpResult<T>` to `NumOpResult<U>` by applying a function to a
+    /// Maps a [`NumOpResult<T>`] to [`NumOpResult<U>`] by applying a function to a
     /// contained [`NumOpResult::Valid`] value, leaving a [`NumOpResult::Error`] value untouched.
     #[inline]
     pub fn map<U, F: FnOnce(T) -> U>(self, op: F) -> NumOpResult<U> {
@@ -103,14 +109,14 @@ impl<T> NumOpResult<T> {
             Self::Error(e) => NumOpResult::Error(e),
         }
     }
-}
 
-impl<T: fmt::Debug> NumOpResult<T> {
     /// Returns the contained valid numeric type, consuming `self`.
     ///
     /// # Panics
     ///
-    /// Panics with `msg` if the numeric result is an `Error`.
+    /// Panics with `msg` if the numeric result is an [`Error`].
+    ///
+    /// [`Error`]: NumOpResult::Error
     #[inline]
     #[track_caller]
     pub fn expect(self, msg: &str) -> T {
@@ -124,7 +130,9 @@ impl<T: fmt::Debug> NumOpResult<T> {
     ///
     /// # Panics
     ///
-    /// Panics if the numeric result is an `Error`.
+    /// Panics if the numeric result is an [`Error`].
+    ///
+    /// [`Error`]: NumOpResult::Error
     #[inline]
     #[track_caller]
     pub fn unwrap(self) -> T {
@@ -134,26 +142,15 @@ impl<T: fmt::Debug> NumOpResult<T> {
         }
     }
 
-    /// Returns the contained error, consuming `self`.
+    /// Returns the contained [`Valid`] value or a provided default.
     ///
-    /// # Panics
+    /// Arguments passed to [`unwrap_or`] are eagerly evaluated; if you are passing the result of a
+    /// function call, it is recommended to use [`unwrap_or_else`], which is lazily evaluated.
     ///
-    /// Panics if the numeric result is valid.
+    /// [`Valid`]: NumOpResult::Valid
+    /// [`unwrap_or`]: NumOpResult::unwrap_or
+    /// [`unwrap_or_else`]: NumOpResult::unwrap_or_else
     #[inline]
-    #[track_caller]
-    pub fn unwrap_err(self) -> NumOpError {
-        match self {
-            Self::Error(e) => e,
-            Self::Valid(a) => panic!("tried to unwrap a valid numeric result: {:?}", a),
-        }
-    }
-
-    /// Returns the contained `Valid` value or a provided default.
-    ///
-    /// Arguments passed to `unwrap_or` are eagerly evaluated; if you are passing the result of a
-    /// function call, it is recommended to use `unwrap_or_else`, which is lazily evaluated.
-    #[inline]
-    #[track_caller]
     pub fn unwrap_or(self, default: T) -> T {
         match self {
             Self::Valid(x) => x,
@@ -161,9 +158,10 @@ impl<T: fmt::Debug> NumOpResult<T> {
         }
     }
 
-    /// Returns the contained `Valid` value or computes it from a closure.
+    /// Returns the contained [`Valid`] value or computes it from a closure.
+    ///
+    /// [`Valid`]: NumOpResult::Valid
     #[inline]
-    #[track_caller]
     pub fn unwrap_or_else<F>(self, f: F) -> T
     where
         F: FnOnce() -> T,
@@ -174,7 +172,7 @@ impl<T: fmt::Debug> NumOpResult<T> {
         }
     }
 
-    /// Converts this `NumOpResult` to an `Option<T>`.
+    /// Converts this [`NumOpResult`] to an [`Option<T>`].
     #[inline]
     pub fn ok(self) -> Option<T> {
         match self {
@@ -183,7 +181,7 @@ impl<T: fmt::Debug> NumOpResult<T> {
         }
     }
 
-    /// Converts this `NumOpResult` to a `Result<T, NumOpError>`.
+    /// Converts this [`NumOpResult`] to a [`Result<T, NumOpError>`].
     #[inline]
     #[allow(clippy::missing_errors_doc)]
     pub fn into_result(self) -> Result<T, NumOpError> {
@@ -193,7 +191,20 @@ impl<T: fmt::Debug> NumOpResult<T> {
         }
     }
 
-    /// Calls `op` if the numeric result is `Valid`, otherwise returns the `Error` value of `self`.
+    /// Converts a [`Result<T, NumOpError>`] to a [`NumOpResult`].
+    #[inline]
+    pub fn from_result(result: Result<T, NumOpError>) -> Self {
+        match result {
+            Ok(x) => Self::Valid(x),
+            Err(e) => Self::Error(e),
+        }
+    }
+
+    /// Calls `op` if the numeric result is [`Valid`], otherwise returns the [`Error`] value of
+    /// `self`.
+    ///
+    /// [`Valid`]: NumOpResult::Valid
+    /// [`Error`]: NumOpResult::Error
     #[inline]
     pub fn and_then<F>(self, op: F) -> Self
     where
@@ -219,6 +230,22 @@ impl<T: fmt::Debug> NumOpResult<T> {
     pub fn is_error(&self) -> bool { !self.is_valid() }
 }
 
+impl<T: fmt::Debug> NumOpResult<T> {
+    /// Returns the contained error, consuming `self`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the numeric result is valid.
+    #[inline]
+    #[track_caller]
+    pub fn unwrap_err(self) -> NumOpError {
+        match self {
+            Self::Error(e) => e,
+            Self::Valid(a) => panic!("tried to unwrap a valid numeric result: {:?}", a),
+        }
+    }
+}
+
 // Implement Add/Sub on NumOpResults for all wrapped types that already implement Add/Sub on themselves
 crate::internal_macros::impl_op_for_references! {
     impl<T> ops::Add<NumOpResult<T>> for NumOpResult<T>
@@ -230,7 +257,8 @@ crate::internal_macros::impl_op_for_references! {
         fn add(self, rhs: Self) -> Self::Output {
             match (self, rhs) {
                 (R::Valid(lhs), R::Valid(rhs)) => lhs + rhs,
-                (_, _) => R::Error(NumOpError::while_doing(MathOp::Add)),
+                (R::Error(e), _) => R::Error(e),
+                (_, R::Error(e)) => R::Error(e),
             }
         }
     }
@@ -253,7 +281,8 @@ crate::internal_macros::impl_op_for_references! {
         fn sub(self, rhs: Self) -> Self::Output {
             match (self, rhs) {
                 (R::Valid(lhs), R::Valid(rhs)) => lhs - rhs,
-                (_, _) => R::Error(NumOpError::while_doing(MathOp::Sub)),
+                (R::Error(e), _) => R::Error(e),
+                (_, R::Error(e)) => R::Error(e),
             }
         }
     }
@@ -273,48 +302,74 @@ crate::internal_macros::impl_op_for_references! {
     }
 }
 
-// Implement AddAssign on NumOpResults for all wrapped types that already implement AddAssign on themselves
-impl<T: ops::AddAssign> ops::AddAssign<T> for NumOpResult<T> {
-    #[inline]
-    fn add_assign(&mut self, rhs: T) {
-        if let Self::Valid(ref mut lhs) = self {
-            *lhs += rhs;
+// Generates checked addition and subtraction assignments for wrapped numeric types.
+macro_rules! impl_checked_assign {
+    ($ty:ty, $is_negative:expr) => {
+        impl ops::AddAssign<$ty> for NumOpResult<$ty> {
+            #[inline]
+            #[track_caller]
+            fn add_assign(&mut self, rhs: $ty) {
+                if let Self::Valid(lhs) = *self {
+                    let rhs_is_negative = ($is_negative)(rhs);
+                    *self = lhs.checked_add(rhs).valid_or_error(MathErrorKind::Overflow {
+                        op: MathOp::Add,
+                        is_negative: rhs_is_negative,
+                    });
+                }
+            }
         }
-    }
+
+        impl ops::AddAssign<Self> for NumOpResult<$ty> {
+            #[inline]
+            #[track_caller]
+            fn add_assign(&mut self, rhs: Self) {
+                match (&self, rhs) {
+                    (Self::Valid(_), Self::Valid(rhs)) => *self += rhs,
+                    (Self::Valid(_), Self::Error(err)) => *self = Self::Error(err),
+                    (Self::Error(_), _) => (), // If the lhs is an error, preserve it
+                }
+            }
+        }
+
+        impl ops::SubAssign<$ty> for NumOpResult<$ty> {
+            #[inline]
+            #[track_caller]
+            fn sub_assign(&mut self, rhs: $ty) {
+                if let Self::Valid(lhs) = *self {
+                    let rhs_is_negative = ($is_negative)(rhs);
+                    *self = lhs.checked_sub(rhs).valid_or_error(MathErrorKind::Overflow {
+                        op: MathOp::Sub,
+                        is_negative: !rhs_is_negative,
+                    });
+                }
+            }
+        }
+
+        impl ops::SubAssign<Self> for NumOpResult<$ty> {
+            #[inline]
+            #[track_caller]
+            fn sub_assign(&mut self, rhs: Self) {
+                match (&self, rhs) {
+                    (Self::Valid(_), Self::Valid(rhs)) => *self -= rhs,
+                    (Self::Valid(_), Self::Error(err)) => *self = Self::Error(err),
+                    (Self::Error(_), _) => (), // If the lhs is an error, preserve it
+                }
+            }
+        }
+    };
 }
 
-impl<T: ops::AddAssign + Copy> ops::AddAssign<Self> for NumOpResult<T> {
-    #[inline]
-    fn add_assign(&mut self, rhs: Self) {
-        match (&self, rhs) {
-            (Self::Valid(_), Self::Valid(rhs)) => *self += rhs,
-            (_, _) => *self = Self::Error(NumOpError::while_doing(MathOp::Add)),
-        }
-    }
-}
-
-// Implement SubAssign on NumOpResults for all wrapped types that already implement SubAssign on themselves
-impl<T: ops::SubAssign> ops::SubAssign<T> for NumOpResult<T> {
-    #[inline]
-    fn sub_assign(&mut self, rhs: T) {
-        if let Self::Valid(ref mut lhs) = self {
-            *lhs -= rhs;
-        }
-    }
-}
-
-impl<T: ops::SubAssign + Copy> ops::SubAssign<Self> for NumOpResult<T> {
-    #[inline]
-    fn sub_assign(&mut self, rhs: Self) {
-        match (&self, rhs) {
-            (Self::Valid(_), Self::Valid(rhs)) => *self -= rhs,
-            (_, _) => *self = Self::Error(NumOpError::while_doing(MathOp::Sub)),
-        }
-    }
-}
+impl_checked_assign!(Amount, |_| false);
+impl_checked_assign!(SignedAmount, SignedAmount::is_negative);
+impl_checked_assign!(FeeRate, |_| false);
+impl_checked_assign!(Weight, |_| false);
+impl_checked_assign!(BlockHeightInterval, |_| false);
+impl_checked_assign!(BlockMtpInterval, |_| false);
+impl_checked_assign!(u64, |_| false);
+impl_checked_assign!(i64, i64::is_negative);
 
 pub(crate) trait OptionExt<T> {
-    fn valid_or_error(self, op: MathOp) -> NumOpResult<T>;
+    fn valid_or_error(self, kind: MathErrorKind) -> NumOpResult<T>;
 }
 
 macro_rules! impl_opt_ext {
@@ -322,17 +377,26 @@ macro_rules! impl_opt_ext {
         $(
             impl OptionExt<$ty> for Option<$ty> {
                 #[inline]
-                fn valid_or_error(self, op: MathOp) -> NumOpResult<$ty> {
+                fn valid_or_error(self, kind: MathErrorKind) -> NumOpResult<$ty> {
                     match self {
                         Some(amount) => R::Valid(amount),
-                        None => R::Error(NumOpError(op)),
+                        None => R::Error(NumOpError::while_doing(kind)),
                     }
                 }
             }
         )*
     }
 }
-impl_opt_ext!(Amount, SignedAmount, u64, i64, FeeRate, Weight);
+impl_opt_ext!(
+    Amount,
+    SignedAmount,
+    u64,
+    i64,
+    FeeRate,
+    Weight,
+    BlockHeightInterval,
+    BlockMtpInterval
+);
 
 /// The math operation that caused the error.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -357,15 +421,6 @@ pub enum MathOp {
 }
 
 impl MathOp {
-    /// Returns `true` if this operation error'ed due to overflow.
-    pub fn is_overflow(self) -> bool {
-        matches!(self, Self::Add | Self::Sub | Self::Mul | Self::Neg)
-    }
-
-    /// Returns `true` if this operation error'ed due to division by zero.
-    #[inline]
-    pub fn is_div_by_zero(self) -> bool { !self.is_overflow() }
-
     /// Returns `true` if this operation error'ed due to addition.
     #[inline]
     pub fn is_addition(self) -> bool { self == Self::Add }
@@ -378,12 +433,21 @@ impl MathOp {
     #[inline]
     pub fn is_multiplication(self) -> bool { self == Self::Mul }
 
+    /// Returns `true` if this operation error'ed due to division.
+    #[inline]
+    pub fn is_division(self) -> bool { self == Self::Div }
+
+    /// Returns `true` if this operation error'ed due to remainder.
+    #[inline]
+    pub fn is_remainder(self) -> bool { self == Self::Rem }
+
     /// Returns `true` if this operation error'ed due to negation.
     #[inline]
     pub fn is_negation(self) -> bool { self == Self::Neg }
 }
 
 impl fmt::Display for MathOp {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match *self {
             Self::Add => write!(f, "add"),
@@ -397,43 +461,68 @@ impl fmt::Display for MathOp {
     }
 }
 
+/// The kind of error that happened during a mathematical operation failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MathErrorKind {
+    // The result overflowed.
+    Overflow {
+        op: MathOp,
+        is_negative: bool,
+    },
+    /// A division by zero was performed.
+    DivByZero,
+    /// A remainder by zero was performed.
+    RemByZero,
+}
+
 /// Error types for mathematical operations.
 pub mod error {
     use core::convert::Infallible;
     use core::fmt;
 
-    use super::MathOp;
+    use super::{MathErrorKind, MathOp};
 
     /// Error returned when a mathematical operation fails.
     #[derive(Debug, Copy, Clone, PartialEq, Eq)]
     #[non_exhaustive]
-    pub struct NumOpError(pub(super) MathOp);
+    pub struct NumOpError(pub(crate) MathErrorKind);
 
     impl NumOpError {
-        /// Constructs a [`NumOpError`] caused by `op`.
+        /// Constructs a [`NumOpError`] caused by `kind`.
         #[inline]
-        pub(crate) const fn while_doing(op: MathOp) -> Self { Self(op) }
-
-        /// Returns `true` if this operation error'ed due to overflow.
-        #[inline]
-        pub fn is_overflow(self) -> bool { self.0.is_overflow() }
-
-        /// Returns `true` if this operation error'ed due to division by zero.
-        #[inline]
-        pub fn is_div_by_zero(self) -> bool { self.0.is_div_by_zero() }
+        pub(crate) const fn while_doing(kind: MathErrorKind) -> Self { Self(kind) }
 
         /// Returns the [`MathOp`] that caused this error.
         #[inline]
-        pub fn operation(self) -> MathOp { self.0 }
+        pub fn operation(self) -> MathOp {
+            match self.0 {
+                MathErrorKind::DivByZero => MathOp::Div,
+                MathErrorKind::RemByZero => MathOp::Rem,
+                MathErrorKind::Overflow { op, is_negative: _ } => op,
+            }
+        }
     }
 
     impl From<Infallible> for NumOpError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for NumOpError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            write!(f, "math operation '{}' gave an invalid numeric result", self.operation())
+            match self.0 {
+                MathErrorKind::Overflow { op, is_negative: false } => {
+                    write!(f, "failed to {}: the result would be too large", op)
+                }
+                MathErrorKind::Overflow { op, is_negative: true } => {
+                    write!(f, "failed to {}: the result would be too small", op)
+                }
+                MathErrorKind::DivByZero => write!(f, "division by zero"),
+                MathErrorKind::RemByZero => {
+                    write!(f, "attempt to compute the remainder of division by zero")
+                }
+            }
         }
     }
 
@@ -449,16 +538,18 @@ pub mod error {
 
 #[cfg(feature = "arbitrary")]
 impl<'a, T: Arbitrary<'a>> Arbitrary<'a> for NumOpResult<T> {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         match bool::arbitrary(u)? {
             true => Ok(Self::Valid(T::arbitrary(u)?)),
-            false => Ok(Self::Error(NumOpError(MathOp::arbitrary(u)?))),
+            false => Ok(Self::Error(NumOpError(MathErrorKind::arbitrary(u)?))),
         }
     }
 }
 
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for MathOp {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         let choice = u.int_in_range(0..=5)?;
         match choice {
@@ -472,6 +563,19 @@ impl<'a> Arbitrary<'a> for MathOp {
     }
 }
 
+#[cfg(feature = "arbitrary")]
+impl<'a> Arbitrary<'a> for MathErrorKind {
+    #[inline]
+    fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
+        let choice = u.int_in_range(0..=2)?;
+        match choice {
+            0 => Ok(Self::Overflow { op: MathOp::arbitrary(u)?, is_negative: bool::arbitrary(u)? }),
+            1 => Ok(Self::RemByZero),
+            _ => Ok(Self::DivByZero),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(feature = "alloc")]
@@ -479,22 +583,11 @@ mod tests {
     #[cfg(feature = "std")]
     use std::error::Error;
 
-    use crate::result::{MathOp, NumOpError, NumOpResult};
-    use crate::{Amount, FeeRate, Weight};
+    use crate::result::{MathErrorKind, MathOp, NumOpError, NumOpResult};
+    use crate::{Amount, BlockHeightInterval, BlockMtpInterval, FeeRate, Weight};
 
     #[test]
     fn mathop_predicates() {
-        assert!(MathOp::Add.is_overflow());
-        assert!(MathOp::Sub.is_overflow());
-        assert!(MathOp::Mul.is_overflow());
-        assert!(MathOp::Neg.is_overflow());
-        assert!(!MathOp::Div.is_overflow());
-        assert!(!MathOp::Rem.is_overflow());
-
-        assert!(MathOp::Div.is_div_by_zero());
-        assert!(MathOp::Rem.is_div_by_zero());
-        assert!(!MathOp::Add.is_div_by_zero());
-
         assert!(MathOp::Add.is_addition());
         assert!(!MathOp::Sub.is_addition());
 
@@ -506,17 +599,26 @@ mod tests {
 
         assert!(MathOp::Neg.is_negation());
         assert!(!MathOp::Add.is_negation());
+
+        assert!(MathOp::Div.is_division());
+        assert!(!MathOp::Rem.is_division());
+
+        assert!(MathOp::Rem.is_remainder());
+        assert!(!MathOp::Div.is_remainder());
     }
 
     #[test]
     fn mathop_map() {
         // op is evaluated for valid results
         let res = NumOpResult::Valid(Amount::from_sat_u32(100));
-        let new_value = res.map(|val| (val / FeeRate::from_sat_per_kwu(10)).unwrap());
+        let new_value = res.map(|val| (val / FeeRate::from_sat_per_kwu_u32(10)).unwrap());
         assert_eq!(new_value, NumOpResult::Valid(Weight::from_wu(10_000)));
 
         // op is not evaluated for error results
-        let res = NumOpResult::<Weight>::Error(NumOpError::while_doing(MathOp::Add));
+        let res = NumOpResult::<Weight>::Error(NumOpError::while_doing(MathErrorKind::Overflow {
+            op: MathOp::Add,
+            is_negative: false,
+        }));
         let res_err = res.map(|_| {
             panic!("map should not evaluate for wrapped error values");
         });
@@ -542,8 +644,11 @@ mod tests {
     #[test]
     #[should_panic(expected = "test error message")]
     fn mathop_expect_panics_on_error() {
-        NumOpResult::<Amount>::Error(NumOpError::while_doing(MathOp::Add))
-            .expect("test error message");
+        NumOpResult::<Amount>::Error(NumOpError::while_doing(MathErrorKind::Overflow {
+            op: MathOp::Add,
+            is_negative: false,
+        }))
+        .expect("test error message");
     }
 
     #[test]
@@ -565,18 +670,31 @@ mod tests {
     #[test]
     #[should_panic(expected = "")]
     fn mathop_unwrap_panics_on_err() {
-        NumOpResult::<Amount>::Error(NumOpError::while_doing(MathOp::Add)).unwrap();
+        NumOpResult::<Amount>::Error(NumOpError::while_doing(MathErrorKind::Overflow {
+            op: MathOp::Add,
+            is_negative: false,
+        }))
+        .unwrap();
     }
 
     #[test]
     fn mathop_unwrap_err() {
         let errs = [
-            NumOpError::while_doing(MathOp::Add),
-            NumOpError::while_doing(MathOp::Sub),
-            NumOpError::while_doing(MathOp::Mul),
-            NumOpError::while_doing(MathOp::Div),
-            NumOpError::while_doing(MathOp::Neg),
-            NumOpError::while_doing(MathOp::Rem),
+            NumOpError::while_doing(MathErrorKind::Overflow {
+                op: MathOp::Add,
+                is_negative: false,
+            }),
+            NumOpError::while_doing(MathErrorKind::Overflow { op: MathOp::Sub, is_negative: true }),
+            NumOpError::while_doing(MathErrorKind::Overflow {
+                op: MathOp::Mul,
+                is_negative: false,
+            }),
+            NumOpError::while_doing(MathErrorKind::DivByZero),
+            NumOpError::while_doing(MathErrorKind::Overflow {
+                op: MathOp::Neg,
+                is_negative: false,
+            }),
+            NumOpError::while_doing(MathErrorKind::RemByZero),
         ];
         for err in errs {
             assert_eq!(NumOpResult::<Amount>::Error(err).unwrap_err(), err);
@@ -595,7 +713,10 @@ mod tests {
         let base_amount = Amount::from_sat_u32(100);
 
         // default is returned for error results
-        let res = NumOpResult::<Amount>::Error(NumOpError::while_doing(MathOp::Add));
+        let res = NumOpResult::<Amount>::Error(NumOpError::while_doing(MathErrorKind::Overflow {
+            op: MathOp::Add,
+            is_negative: false,
+        }));
         let res_default = res.unwrap_or(base_amount);
         assert_eq!(res_default, base_amount);
 
@@ -610,7 +731,10 @@ mod tests {
         let base_amount = Amount::from_sat_u32(100);
 
         // op is evaluated for error results
-        let res = NumOpResult::<Amount>::Error(NumOpError::while_doing(MathOp::Add));
+        let res = NumOpResult::<Amount>::Error(NumOpError::while_doing(MathErrorKind::Overflow {
+            op: MathOp::Add,
+            is_negative: false,
+        }));
         let res_default = res.unwrap_or_else(|| base_amount);
         assert_eq!(res_default, base_amount);
 
@@ -627,7 +751,10 @@ mod tests {
         let amt = Amount::from_sat_u32(150);
         assert_eq!(NumOpResult::Valid(amt).ok(), Some(amt));
 
-        let err = NumOpError::while_doing(MathOp::Add);
+        let err = NumOpError::while_doing(MathErrorKind::Overflow {
+            op: MathOp::Add,
+            is_negative: false,
+        });
         assert_eq!(NumOpResult::<Amount>::Error(err).ok(), None);
     }
 
@@ -639,7 +766,10 @@ mod tests {
         assert_eq!(new_value, NumOpResult::Valid(Amount::from_sat_u32(150)));
 
         // op is not evaluated for error results
-        let res = NumOpResult::<Amount>::Error(NumOpError::while_doing(MathOp::Add));
+        let res = NumOpResult::<Amount>::Error(NumOpError::while_doing(MathErrorKind::Overflow {
+            op: MathOp::Add,
+            is_negative: false,
+        }));
         let res_err = res.and_then(|_| {
             panic!("and_then should not evaluate for wrapped error values");
         });
@@ -654,5 +784,102 @@ mod tests {
         assert!(!e.to_string().is_empty());
         #[cfg(feature = "std")]
         assert!(e.source().is_none());
+    }
+
+    #[test]
+    fn add_preserves_division_by_zero_error() {
+        let division_by_zero = Amount::from_sat_u32(1) / 0_u64;
+        let valid = NumOpResult::Valid(Amount::ZERO);
+
+        let combined = division_by_zero + valid;
+
+        assert!(combined.unwrap_err().operation().is_division());
+    }
+
+    #[test]
+    fn sub_preserves_division_by_zero_error() {
+        let division_by_zero = Amount::from_sat_u32(1) / 0_u64;
+        let valid = NumOpResult::Valid(Amount::ZERO);
+
+        let combined = valid - division_by_zero;
+
+        assert!(combined.unwrap_err().operation().is_division());
+    }
+
+    #[test]
+    fn sub_assign_overflow() {
+        let one = FeeRate::from_sat_per_mvb(1);
+        let two = FeeRate::from_sat_per_mvb(2);
+        let overflow =
+            NumOpError::while_doing(MathErrorKind::Overflow { op: MathOp::Sub, is_negative: true });
+
+        let mut result = NumOpResult::Valid(one);
+        result -= two;
+        assert_eq!(result, NumOpResult::Error(overflow));
+
+        let mut result = NumOpResult::Valid(one);
+        result -= NumOpResult::Valid(two);
+        assert_eq!(result, NumOpResult::Error(overflow));
+
+        let mut result = NumOpResult::Valid(0_u64);
+        result -= 1_u64;
+        assert_eq!(result, NumOpResult::Error(overflow));
+
+        let mut result = NumOpResult::Valid(BlockHeightInterval::ZERO);
+        result -= BlockHeightInterval::from_u32(1);
+        assert_eq!(result, NumOpResult::Error(overflow));
+
+        let mut result = NumOpResult::Valid(BlockMtpInterval::ZERO);
+        result -= NumOpResult::Valid(BlockMtpInterval::from_u32(1));
+        assert_eq!(result, NumOpResult::Error(overflow));
+
+        let mut result = NumOpResult::Valid(i64::MAX);
+        result -= -1_i64;
+        assert_eq!(
+            result,
+            NumOpResult::Error(NumOpError::while_doing(MathErrorKind::Overflow {
+                op: MathOp::Sub,
+                is_negative: false,
+            }))
+        );
+    }
+
+    #[test]
+    fn add_assign_overflow() {
+        let one = FeeRate::from_sat_per_mvb(1);
+        let overflow = NumOpError::while_doing(MathErrorKind::Overflow {
+            op: MathOp::Add,
+            is_negative: false,
+        });
+
+        let mut result = NumOpResult::Valid(FeeRate::MAX);
+        result += one;
+        assert_eq!(result, NumOpResult::Error(overflow));
+
+        let mut result = NumOpResult::Valid(FeeRate::MAX);
+        result += NumOpResult::Valid(one);
+        assert_eq!(result, NumOpResult::Error(overflow));
+
+        let mut result = NumOpResult::Valid(Weight::MAX);
+        result += Weight::from_wu(1);
+        assert_eq!(result, NumOpResult::Error(overflow));
+
+        let mut result = NumOpResult::Valid(BlockHeightInterval::MAX);
+        result += NumOpResult::Valid(BlockHeightInterval::from_u32(1));
+        assert_eq!(result, NumOpResult::Error(overflow));
+
+        let mut result = NumOpResult::Valid(BlockMtpInterval::MAX);
+        result += BlockMtpInterval::from_u32(1);
+        assert_eq!(result, NumOpResult::Error(overflow));
+
+        let mut result = NumOpResult::Valid(i64::MIN);
+        result += -1_i64;
+        assert_eq!(
+            result,
+            NumOpResult::Error(NumOpError::while_doing(MathErrorKind::Overflow {
+                op: MathOp::Add,
+                is_negative: true,
+            }))
+        );
     }
 }

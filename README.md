@@ -75,6 +75,21 @@ This library should compile with any combination of features on **Rust 1.74.0**.
 
 Use `Cargo-minimal.lock` to build the MSRV by copying to `Cargo.lock` and building.
 
+## Nix 2.36
+
+A Nix flake in this repository requires Nix 2.36 or newer. Enter the pinned
+Rust 1.100.1 development shell with `nix develop` or `just develop`. The same
+shell is also `devShells.ci` (`nix develop .#ci` or `just ci`). It includes
+nightly matching `rbmt.toolchains.nightly` with rust-src, MSRV 1.74.0, extra
+targets (`i686-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
+`s390x-unknown-linux-gnu`, `thumbv7m-none-eabi`), pkgsCross linkers, qemu
+(including `qemu-system-arm` and qemu-user), gcc-arm-embedded, clang, jq, git,
+and cargo-mutants when those nixpkgs attributes exist. Remaining rust.yml jobs
+have `just ci-*` wrappers (`ci-bench`, `ci-embedded`, `ci-cross`, `ci-i686`,
+`ci-asan`, `ci-kani`, `ci-policy`, `ci-reexports`, `ci-encodable`,
+`ci-mutants`, `ci-generate-api`, `ci-prerelease`). The default `just` recipes
+(`build`, `check`, `test`, `fmt`, `update`) wrap those Nix commands.
+
 ## No-std support
 
 The `std` cargo feature is enabled by default. To build this project without the Rust standard
@@ -123,7 +138,7 @@ Release notes are done per crate, see:
 - [`bitcoin-network-kind`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/network/CHANGELOG.md)
 - [`bitcoin-p2p-messages`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/p2p/CHANGELOG.md)
 - [`bitcoin-primitives`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/primitives/CHANGELOG.md)
-- [`bitcoin-taproot-primitives`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/taproot-primitives/CHANGELOG.md)
+- [`bitcoin-taproot-primitives`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/taproot_primitives/CHANGELOG.md)
 - [`bitcoin-units`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/units/CHANGELOG.md)
 - [`bitcoin_hashes`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/hashes/CHANGELOG.md)
 - [`chacha20-poly1305`](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/chacha20_poly1305/CHANGELOG.md)

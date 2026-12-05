@@ -18,7 +18,7 @@ use crate::DecoderStatus;
 /// Default maximum size of a decoded object in bytes.
 ///
 /// Matches Bitcoin Core's default [serialization limit]. This is
-/// a high level anti-DoS limit which all bitcoin types should
+/// a high level anti-DoS limit which all Bitcoin types should
 /// easily fit within.
 ///
 /// [serialization limit]: https://github.com/bitcoin/bitcoin/blob/a7c29df0e5ace05b6186612671d6103c112ec922/src/serialize.h#L32
@@ -129,10 +129,10 @@ impl ExactSizeEncoder for CompactSizeEncoder {
 /// Decodes a compact size encoded integer as a length prefix.
 ///
 /// The decoded value is returned as a `usize` and is bounded by a configurable limit (default:
-/// 4,000,000). This limit is a denial-of-service protection: a malicious peer can send a compact
-/// size value up to 2^64-1, and without a limit check the caller might attempt to allocate an
-/// enormous buffer based on that value. [`CompactSizeDecoder`] prevents this by rejecting values
-/// that exceed the limit before returning them to the caller.
+/// 32 MB, or 33,554,432 bytes). This limit is a denial-of-service protection: a malicious peer can
+/// send a compact size value up to 2^64-1, and without a limit check the caller might attempt to
+/// allocate an enormous buffer based on that value. [`CompactSizeDecoder`] prevents this by
+/// rejecting values that exceed the limit before returning them to the caller.
 ///
 /// If you are decoding an arbitrary `u64` integer that is genuinely not a length prefix, use
 /// [`CompactSizeU64Decoder`] instead.
@@ -175,10 +175,9 @@ impl Decoder for CompactSizeDecoder {
 
         match usize::try_from(dec_value) {
             Ok(nsize) if nsize <= self.limit => Ok(nsize),
-            _ => Err(CompactSizeDecoderError(E::ValueExceedsLimit(LengthPrefixExceedsMaxError {
-                limit: self.limit,
-                value: dec_value,
-            }))),
+            _ => Err(LengthPrefixExceedsMaxError { limit: self.limit, value: dec_value })
+                .map_err(E::ValueExceedsLimit)
+                .map_err(CompactSizeDecoderError),
         }
     }
 
@@ -293,7 +292,7 @@ fn compact_size_decode_u64(buf: &ArrayVec<u8, 9>) -> Result<u64, CompactSizeDeco
         PREFIX_U64 => {
             let x = u64::from_le_bytes(arr(payload)?);
             if x < 0x100_000_000 {
-                Err(CompactSizeDecoderError(E::NonMinimal { value: x }))
+                Err(E::NonMinimal { value: x }).map_err(CompactSizeDecoderError)
             } else {
                 Ok(x)
             }
@@ -301,7 +300,7 @@ fn compact_size_decode_u64(buf: &ArrayVec<u8, 9>) -> Result<u64, CompactSizeDeco
         PREFIX_U32 => {
             let x = u32::from_le_bytes(arr(payload)?);
             if x < 0x10000 {
-                Err(CompactSizeDecoderError(E::NonMinimal { value: x.into() }))
+                Err(E::NonMinimal { value: x.into() }).map_err(CompactSizeDecoderError)
             } else {
                 Ok(x.into())
             }
@@ -309,7 +308,7 @@ fn compact_size_decode_u64(buf: &ArrayVec<u8, 9>) -> Result<u64, CompactSizeDeco
         PREFIX_U16 => {
             let x = u16::from_le_bytes(arr(payload)?);
             if x < 0xFD {
-                Err(CompactSizeDecoderError(E::NonMinimal { value: x.into() }))
+                Err(E::NonMinimal { value: x.into() }).map_err(CompactSizeDecoderError)
             } else {
                 Ok(x.into())
             }

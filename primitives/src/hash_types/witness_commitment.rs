@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! The `WitnessCommitment` type.
+//! The [`WitnessCommitment`] type.
 
 #[cfg(feature = "hex")]
 use core::{fmt, str};
@@ -14,11 +14,6 @@ use hashes::sha256d;
 pub struct WitnessCommitment(sha256d::Hash);
 
 super::impl_debug!(WitnessCommitment);
-
-impl WitnessCommitment {
-    /// Dummy hash used as the previous blockhash of the genesis block.
-    pub const GENESIS_PREVIOUS_BLOCK_HASH: Self = Self::from_byte_array([0; 32]);
-}
 
 // The new hash wrapper type.
 type HashType = WitnessCommitment;

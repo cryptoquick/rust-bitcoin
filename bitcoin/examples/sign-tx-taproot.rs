@@ -7,7 +7,7 @@ use bitcoin::key::{Keypair, PrivateKey, TapTweak, TweakedKeypair, UntweakedPubli
 use bitcoin::locktime::absolute;
 use bitcoin::sighash::{Prevouts, SighashCache, TapSighashType};
 use bitcoin::{
-    transaction, Address, Amount, Network, OutPoint, ScriptPubKeyBuf, ScriptSigBuf, Sequence,
+    transaction, Address, AddressParams, Amount, OutPoint, ScriptPubKeyBuf, ScriptSigBuf, Sequence,
     Transaction, TxIn, TxOut, Txid, Witness,
 };
 
@@ -61,7 +61,7 @@ fn main() {
 
     let mut sighasher = SighashCache::new(&mut unsigned_tx);
     let sighash = sighasher
-        .taproot_key_spend_signature_hash(input_index, &prevouts, sighash_type)
+        .taproot_key_spend_signature_hash(input_index, &prevouts, sighash_type, None)
         .expect("failed to construct sighash");
 
     // Sign the sighash and update the witness stack.
@@ -93,7 +93,7 @@ fn receivers_address() -> Address {
     "bc1p0dq0tzg2r780hldthn5mrznmpxsxc0jux5f20fwj0z3wqxxk6fpqm7q0va"
         .parse::<Address<_>>()
         .expect("a valid address")
-        .require_network(Network::Bitcoin)
+        .require_network(AddressParams::MAINNET)
         .expect("valid address for mainnet")
 }
 

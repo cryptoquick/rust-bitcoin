@@ -80,9 +80,9 @@ mod fast_hash {
 impl HashEngine {
     // Algorithm copied from libsecp256k1
     pub(crate) fn process_blocks(state: &mut [u64; 8], blocks: &[u8]) {
-        debug_assert!(!blocks.is_empty() && blocks.len() % BLOCK_SIZE == 0);
+        debug_assert!(!blocks.is_empty() && blocks.len().is_multiple_of(BLOCK_SIZE));
 
-        for block in blocks.chunks_exact(BLOCK_SIZE) {
+        for block in blocks.as_chunks::<BLOCK_SIZE>().0 {
             let mut w = [0u64; 16];
             for (w_val, buff_bytes) in w.iter_mut().zip(block.bitcoin_as_chunks().0) {
                 *w_val = u64::from_be_bytes(*buff_bytes);

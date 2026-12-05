@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! The `Txid` type.
+//! The [`Txid`] type.
 //!
 //! In order to print and parse txids enable the "hex" feature.
 
@@ -14,11 +14,11 @@ use hashes::sha256d;
 #[cfg(doc)]
 use crate::OutPoint;
 
-/// A bitcoin transaction hash/transaction ID.
+/// A Bitcoin transaction hash/transaction ID.
 ///
 /// For compatibility with the existing Bitcoin infrastructure and historical and current
 /// versions of the Bitcoin Core software itself, this and other [`sha256d::Hash`] types, are
-/// serialized in reverse byte order when converted to a hex string via [`std::fmt::Display`]
+/// serialized in reverse byte order when converted to a hex string via [`core::fmt::Display`]
 /// trait operations.
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Txid(sha256d::Hash);
@@ -26,7 +26,7 @@ pub struct Txid(sha256d::Hash);
 super::impl_debug!(Txid);
 
 impl Txid {
-    /// The `Txid` used in a coinbase prevout.
+    /// The [`Txid`] used in a coinbase prevout.
     ///
     /// This is used as the "txid" of the dummy input of a coinbase transaction. This is not a real
     /// TXID and should not be used in any other contexts. See [`OutPoint::COINBASE_PREVOUT`].

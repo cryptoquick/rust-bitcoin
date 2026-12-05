@@ -45,7 +45,7 @@ macro_rules! transparent_newtype {
 
         impl$(<$gen2>)? $newtype$(<$gen3>)? $(where $($where_ty: $bound),*)? {
             crate::_transparent_ref_conversions! {
-                crate::_transparent_newtype_inner_type!($($fields)+);
+                $($fields)+;
                 $(
                     $(#[$($fn_attr)*])*
                     $fn_vis fn $fn($fn_arg_name: $($fn_arg_ty)+) -> $fn_ret_ty;
@@ -59,6 +59,71 @@ pub(crate) use transparent_newtype;
 
 macro_rules! _transparent_ref_conversions {
     (
+        $(#[$($phantom_attr:tt)*])* PhantomData<$phantom:ty>, $(#[$($field_attr:tt)*])* [$elem:ty; $len:expr] $(,)?;
+        $($rest:tt)+
+    ) => {
+        crate::_transparent_ref_conversions_with_kind! {
+            sized;
+            crate::_transparent_newtype_inner_type!($(#[$($phantom_attr)*])* PhantomData<$phantom>, $(#[$($field_attr)*])* [$elem; $len]);
+            $($rest)+
+        }
+    };
+    (
+        $(#[$($phantom_attr:tt)*])* PhantomData<$phantom:ty>, $(#[$($field_attr:tt)*])* [$elem:ty] $(,)?;
+        $($rest:tt)+
+    ) => {
+        crate::_transparent_ref_conversions_with_kind! {
+            unsized;
+            crate::_transparent_newtype_inner_type!($(#[$($phantom_attr)*])* PhantomData<$phantom>, $(#[$($field_attr)*])* [$elem]);
+            $($rest)+
+        }
+    };
+    (
+        $(#[$($phantom_attr:tt)*])* PhantomData<$phantom:ty>, $(#[$($field_attr:tt)*])* $inner:ty $(,)?;
+        $($rest:tt)+
+    ) => {
+        crate::_transparent_ref_conversions_with_kind! {
+            sized;
+            crate::_transparent_newtype_inner_type!($(#[$($phantom_attr)*])* PhantomData<$phantom>, $(#[$($field_attr)*])* $inner);
+            $($rest)+
+        }
+    };
+    (
+        $(#[$($field_attr:tt)*])* [$elem:ty; $len:expr] $(,)?;
+        $($rest:tt)+
+    ) => {
+        crate::_transparent_ref_conversions_with_kind! {
+            sized;
+            crate::_transparent_newtype_inner_type!($(#[$($field_attr)*])* [$elem; $len]);
+            $($rest)+
+        }
+    };
+    (
+        $(#[$($field_attr:tt)*])* [$elem:ty] $(,)?;
+        $($rest:tt)+
+    ) => {
+        crate::_transparent_ref_conversions_with_kind! {
+            unsized;
+            crate::_transparent_newtype_inner_type!($(#[$($field_attr)*])* [$elem]);
+            $($rest)+
+        }
+    };
+    (
+        $(#[$($field_attr:tt)*])* $inner:ty $(,)?;
+        $($rest:tt)+
+    ) => {
+        crate::_transparent_ref_conversions_with_kind! {
+            sized;
+            crate::_transparent_newtype_inner_type!($(#[$($field_attr)*])* $inner);
+            $($rest)+
+        }
+    };
+}
+pub(crate) use _transparent_ref_conversions;
+
+macro_rules! _transparent_ref_conversions_with_kind {
+    (
+        $kind:ident;
         $inner:ty;
         $(
             $(#[$($fn_attr:tt)*])*
@@ -67,6 +132,7 @@ macro_rules! _transparent_ref_conversions {
     ) => {
         $(
             crate::_transparent_ref_conversion! {
+                $kind;
                 $inner;
                 $(#[$($fn_attr)*])*
                 $fn_vis fn $fn($fn_arg_name: $($fn_arg_ty)+) -> $fn_ret_ty;
@@ -74,10 +140,11 @@ macro_rules! _transparent_ref_conversions {
         )+
     }
 }
-pub(crate) use _transparent_ref_conversions;
+pub(crate) use _transparent_ref_conversions_with_kind;
 
 macro_rules! _transparent_ref_conversion {
     (
+        sized;
         $inner:ty;
         $(#[$($from_ref_attr:tt)*])*
         $from_ref_vis:vis fn $from_ref:ident($from_ref_arg_name:ident: &_) -> $fn_ret_ty:ty;
@@ -89,10 +156,28 @@ macro_rules! _transparent_ref_conversion {
             // with the same layout and validity invariants and the previous pointer was created
             // directly from a reference. (Notice repr(transparent).)
             // The lifetime of the input reference matches the lifetime of the returned reference.
-            unsafe { &*($from_ref_arg_name as *const $inner as *const Self) }
+            unsafe { &*(core::ptr::from_ref::<$inner>($from_ref_arg_name).cast::<Self>()) }
         }
     };
     (
+        unsized;
+        $inner:ty;
+        $(#[$($from_ref_attr:tt)*])*
+        $from_ref_vis:vis fn $from_ref:ident($from_ref_arg_name:ident: &_) -> $fn_ret_ty:ty;
+    ) => {
+        #[inline]
+        $(#[$($from_ref_attr)*])*
+        #[allow(clippy::ptr_as_ptr)] // Cannot use `cast()` because `Self` is unsized.
+        $from_ref_vis const fn $from_ref($from_ref_arg_name: &$inner) -> &Self {
+            // SAFETY: the pointer is created by casting a pointer that is pointing to an object
+            // with the same layout and validity invariants and the previous pointer was created
+            // directly from a reference. (Notice repr(transparent).)
+            // The lifetime of the input reference matches the lifetime of the returned reference.
+            unsafe { &*(core::ptr::from_ref::<$inner>($from_ref_arg_name) as *const Self) }
+        }
+    };
+    (
+        sized;
         $inner:ty;
         $(#[$($from_mut_attr:tt)*])*
         $from_mut_vis:vis fn $from_mut:ident($from_mut_arg_name:ident: &mut _) -> $fn_ret_ty:ty;
@@ -104,10 +189,28 @@ macro_rules! _transparent_ref_conversion {
             // with the same layout and validity invariants and the previous pointer was created
             // directly from a reference. (Notice repr(transparent).)
             // The lifetime of the input reference matches the lifetime of the returned reference.
-            unsafe { &mut *($from_mut_arg_name as *mut $inner as *mut Self) }
+            unsafe { &mut *(core::ptr::from_mut::<$inner>($from_mut_arg_name).cast::<Self>()) }
         }
     };
     (
+        unsized;
+        $inner:ty;
+        $(#[$($from_mut_attr:tt)*])*
+        $from_mut_vis:vis fn $from_mut:ident($from_mut_arg_name:ident: &mut _) -> $fn_ret_ty:ty;
+    ) => {
+        #[inline]
+        $(#[$($from_mut_attr)*])*
+        #[allow(clippy::ptr_as_ptr)] // Cannot use `cast()` because `Self` is unsized.
+        $from_mut_vis fn $from_mut($from_mut_arg_name: &mut $inner) -> &mut Self {
+            // SAFETY: the pointer is created by casting a pointer that is pointing to an object
+            // with the same layout and validity invariants and the previous pointer was created
+            // directly from a reference. (Notice repr(transparent).)
+            // The lifetime of the input reference matches the lifetime of the returned reference.
+            unsafe { &mut *(core::ptr::from_mut::<$inner>($from_mut_arg_name) as *mut Self) }
+        }
+    };
+    (
+        $kind:ident;
         $inner:ty;
         $(#[$($from_box_attr:tt)*])*
         $from_box_vis:vis fn $from_box:ident($from_box_arg_name:ident: Box<_>) -> $fn_ret_ty:ty;
@@ -125,6 +228,7 @@ macro_rules! _transparent_ref_conversion {
     };
 
     (
+        $kind:ident;
         $inner:ty;
         $(#[$($from_rc_attr:tt)*])*
         $from_rc_vis:vis fn $from_rc:ident($from_rc_arg_name:ident: Rc<_>) -> $fn_ret_ty:ty;
@@ -141,6 +245,7 @@ macro_rules! _transparent_ref_conversion {
     };
 
     (
+        $kind:ident;
         $inner:ty;
         $(#[$($from_arc_attr:tt)*])*
         $from_arc_vis:vis fn $from_arc:ident($from_arc_arg_name:ident: Arc<_>) -> $fn_ret_ty:ty;

@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-10-30
+
+- Reject plus sign in `U256` and hex integer strings [#6974](https://github.com/rust-bitcoin/rust-bitcoin/pull/6974)
+
+## [0.8.1] - 2026-10-12
+
+- Add `track_caller` to `U256` ops [#7000](https://github.com/rust-bitcoin/rust-bitcoin/pull/7000)
+- Restore `T: Eq` in `ArrayVec` `Eq` impl [#7002](https://github.com/rust-bitcoin/rust-bitcoin/pull/7002)
+
+## [0.8.0] - 2026-10-08
+
+This release introduced a bug in [#7002](https://github.com/rust-bitcoin/rust-bitcoin/pull/7002) - yanking.
+
+- Start formally proving parts of the crate with Creusot [#6942](https://github.com/rust-bitcoin/rust-bitcoin/pull/6934)
+- Sanitize `serde` size hints before allocating [#6919](https://github.com/rust-bitcoin/rust-bitcoin/pull/6919)
+- Simplify `CapacityExceeded` error [#6929](https://github.com/rust-bitcoin/rust-bitcoin/pull/6929)
+- Fix work and target conversion for small values [#6923](https://github.com/rust-bitcoin/rust-bitcoin/pull/6923)
+
+## [0.7.0] - 2026-09-07
+
+- Add `U256` type, moved from the private `include!` module duplicated in `units` and `bitcoin` [#6715](https://github.com/rust-bitcoin/rust-bitcoin/pull/6715)
+- Add const-compatible `u64` to `u128` cast [#6835](https://github.com/rust-bitcoin/rust-bitcoin/pull/6835)
+
 ## [0.6.0] - 2026-07-07
 
 ### Deletions
@@ -76,7 +99,12 @@ Split this crate out from the [rust-bitcoin](https://github.com/rust-bitcoin/rus
 For previous development history see the original
 [CHANGELOG](https://github.com/rust-bitcoin/rust-bitcoin/blob/master/bitcoin/CHANGELOG.md) file.
 
-[Unreleased]: https://github.com/rust-bitcoin/rust-bitcoin/compare/bitcoin-internals-0.5.0...HEAD
+[Unreleased]: https://github.com/rust-bitcoin/rust-bitcoin/compare/bitcoin-internals-0.8.2...HEAD
+[0.8.2]: https://github.com/rust-bitcoin/rust-bitcoin/compare/bitcoin-internals-0.8.1...bitcoin-internals-0.8.2
+[0.8.1]: https://github.com/rust-bitcoin/rust-bitcoin/compare/bitcoin-internals-0.8.0...bitcoin-internals-0.8.1
+[0.8.0]: https://github.com/rust-bitcoin/rust-bitcoin/compare/bitcoin-internals-0.7.0...bitcoin-internals-0.8.0
+[0.7.0]: https://github.com/rust-bitcoin/rust-bitcoin/compare/bitcoin-internals-0.6.0...bitcoin-internals-0.7.0
+[0.6.0]: https://github.com/rust-bitcoin/rust-bitcoin/compare/bitcoin-internals-0.5.0...bitcoin-internals-0.6.0
 [0.5.0]: https://github.com/rust-bitcoin/rust-bitcoin/compare/bitcoin-internals-0.4.2...bitcoin-internals-0.5.0
 [0.4.2]: https://github.com/rust-bitcoin/rust-bitcoin/compare/bitcoin-internals-0.4.1...bitcoin-internals-0.4.2
 [0.4.1]: https://github.com/rust-bitcoin/rust-bitcoin/compare/internals-0.4.0...bitcoin-internals-0.4.1

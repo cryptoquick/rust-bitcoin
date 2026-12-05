@@ -2,13 +2,58 @@
 
 //! Bitcoin transactions.
 //!
-//! A transaction describes a transfer of money. It consumes previously-unspent
-//! transaction outputs and produces new ones, satisfying the condition to spend
-//! the old outputs (typically a digital signature with a specific key must be
-//! provided) and defining the condition to spend the new ones. The use of digital
-//! signatures ensures that coins cannot be spent by unauthorized parties.
+//! A transaction describes a transfer of money. It consumes previously-unspent transaction outputs
+//! and produces new ones, satisfying the condition to spend the old outputs (typically a digital
+//! signature with a specific key must be provided) and defining the condition to spend the new
+//! ones. The use of digital signatures ensures that coins cannot be spent by unauthorized parties.
 //!
 //! This module provides the structures and functions needed to support transactions.
+//!
+//! # Examples
+//!
+//! ```rust
+//! # #[cfg(feature = "alloc")]
+//! # #[cfg(feature = "hex")]
+//! # type Error = encoding::FromHexError<bitcoin_primitives::transaction::TransactionDecoderError>;
+//! # #[cfg(feature = "alloc")]
+//! # #[cfg(feature = "hex")]
+//! # fn example() -> Result<(), Error> {
+//! use bitcoin_primitives::transaction::Version;
+//! use bitcoin_primitives::Transaction;
+//!
+//! let tx: Transaction = "02000000000101595895ea20179de87052b4046dfe6fd515860505d6511a9004cf12a1f9\
+//!                        3cac7c0100000000ffffffff01deb807000000000017a9140f3444e271620c736808aa7\
+//!                        b33e370bd87cb5a078702483045022100fb60dad8df4af2841adc0346638c16d0b8035f\
+//!                        5e3f3753b88db122e70c79f9370220756e6633b17fd2710e626347d28d60b0a2d6cbb41\
+//!                        de51740644b9fb3ba7751040121028fa937ca8cba2197a37c007176ed8941055d3bcb86\
+//!                        27d085e94553e62f057dcc00000000".parse()?;
+//!
+//! assert_eq!(tx.version, Version::TWO);
+//! assert!(!tx.is_coinbase());
+//!
+//! // An input names the UTXO it spends but not its value; that lives in the previous transaction,
+//! // so computing a fee means looking those outputs up separately.
+//! let spent_outpoint = tx.inputs[0].previous_output;
+//! assert_eq!(spent_outpoint.vout, 1);
+//!
+//! // This input is SegWit, so the signature and public key are in the witness.
+//! assert!(tx.inputs[0].script_sig.is_empty());
+//! assert_eq!(tx.inputs[0].witness.len(), 2);
+//!
+//! let total_out: u64 = tx.outputs.iter().map(|output| output.amount.to_sat()).sum();
+//! assert_eq!(total_out, 506_078);
+//! assert!(tx.outputs[0].script_pubkey.is_p2sh());
+//!
+//! assert_eq!(
+//!     tx.compute_txid().to_string(),
+//!     "f5864806e3565c34d1b41e716f72609d00b55ea5eac5b924c9719a842ef42206",
+//! );
+//! # Ok(())
+//! # }
+//! # #[cfg(feature = "alloc")]
+//! # #[cfg(feature = "hex")]
+//! # example().unwrap();
+//! ```
 
 use core::fmt;
 #[cfg(feature = "alloc")]
@@ -22,7 +67,7 @@ use encoding::FromHexError;
 use encoding::{ArrayEncoder, BytesEncoder, Encoder2};
 #[cfg(feature = "alloc")]
 use encoding::{
-    Decoder2, Decoder3, DecoderStatus, Encode as _, Encoder3, Encoder6, EncoderStatus,
+    Decoder2, Decoder3, DecoderStatus, Encode as _, Encoder3, Encoder6, IterEncoder,
     PrefixedSliceEncoder, VecDecoder,
 };
 #[cfg(feature = "alloc")]
@@ -64,10 +109,8 @@ pub use self::error::{OutPointDecoderError, VersionDecoderError};
 #[cfg(feature = "alloc")]
 #[doc(no_inline)]
 pub use self::error::{TransactionDecoderError, TxInDecoderError, TxOutDecoderError};
-#[doc(no_inline)]
-pub use crate::hash_types::BlockHashDecoderError;
 #[doc(inline)]
-pub use crate::hash_types::{BlockHashDecoder, Ntxid, Txid, Wtxid};
+pub use crate::hash_types::{Ntxid, Txid, Wtxid};
 
 /// Bitcoin transaction.
 ///
@@ -83,47 +126,37 @@ pub use crate::hash_types::{BlockHashDecoder, Ntxid, Txid, Wtxid};
 ///
 /// # Serialization notes
 ///
-/// If any inputs have nonempty witnesses, the entire transaction is serialized
-/// in the post-BIP-0141 SegWit format which includes a list of witnesses. If all
-/// inputs have empty witnesses, the transaction is serialized in the pre-BIP-0141
-/// format.
+/// If any inputs have nonempty witnesses, the entire transaction is serialized in the post-BIP-0141
+/// SegWit format which includes a list of witnesses. If all inputs have empty witnesses, the
+/// transaction is serialized in the pre-BIP-0141 format.
 ///
-/// There is one major exception to this: to avoid deserialization ambiguity,
-/// if the transaction has no inputs, it is serialized in the BIP-0141 style. Be
-/// aware that this differs from the transaction format in PSBT, which _never_
-/// uses BIP-0141. (Ordinarily there is no conflict, since in PSBT transactions
-/// are always unsigned and therefore their inputs have empty witnesses.)
+/// There is one major exception to this: to avoid deserialization ambiguity, if the transaction has
+/// no inputs, it is serialized in the BIP-0141 style. Be aware that this differs from the
+/// transaction format in PSBT, which _never_ uses BIP-0141. (Ordinarily there is no conflict, since
+/// in PSBT transactions are always unsigned and therefore their inputs have empty witnesses.)
 ///
-/// The specific ambiguity is that SegWit uses the flag bytes `0001` where an old
-/// serializer would read the number of transaction inputs. The old serializer
-/// would interpret this as "no inputs, one output", which means the transaction
-/// is invalid, and simply reject it. SegWit further specifies that this encoding
-/// should *only* be used when some input has a nonempty witness; that is,
-/// witness-less transactions should be encoded in the traditional format.
+/// The specific ambiguity is that SegWit uses the flag bytes `0001` where an old serializer would
+/// read the number of transaction inputs. The old serializer would interpret this as "no inputs,
+/// one output", which means the transaction is invalid, and simply reject it. SegWit further
+/// specifies that this encoding should *only* be used when some input has a nonempty witness; that
+/// is, witness-less transactions should be encoded in the traditional format.
 ///
-/// However, in protocols where transactions may legitimately have 0 inputs, e.g.
-/// when parties are cooperatively funding a transaction, the "00 means SegWit"
-/// heuristic does not work. Since SegWit requires such a transaction to be encoded
-/// in the original transaction format (since it has no inputs and therefore
-/// no input witnesses), a traditionally encoded transaction may have the `0001`
-/// SegWit flag in it, which confuses most SegWit parsers including the one in
-/// Bitcoin Core.
+/// However, in protocols where transactions may legitimately have 0 inputs, e.g. when parties are
+/// cooperatively funding a transaction, the "00 means SegWit" heuristic does not work. Since SegWit
+/// requires such a transaction to be encoded in the original transaction format (since it has no
+/// inputs and therefore no input witnesses), a traditionally encoded transaction may have the
+/// `0001` SegWit flag in it, which confuses most SegWit parsers including the one in Bitcoin Core.
 ///
-/// We therefore deviate from the spec by always using the SegWit witness encoding
-/// for 0-input transactions, which results in unambiguously parseable transactions.
+/// We therefore deviate from the spec by always using the SegWit witness encoding for 0-input
+/// transactions, which results in unambiguously parseable transactions.
 ///
 /// # A note on ordering
 ///
-/// This type implements `Ord`, even though it contains a locktime, which is not
-/// itself `Ord`. This was done to simplify applications that may need to hold
-/// transactions inside a sorted container. We have ordered the locktimes based
-/// on their representation as a `u32`, which is not a semantically meaningful
-/// order, and therefore the ordering on `Transaction` itself is not semantically
-/// meaningful either.
-///
-/// The ordering is, however, consistent with the ordering present in this library
-/// before this change, so users should not notice any breakage (here) when
-/// transitioning from 0.29 to 0.30.
+/// This type implements [`Ord`], even though it contains a locktime, which is not itself [`Ord`].
+/// This was done to simplify applications that may need to hold transactions inside a sorted
+/// container. We have ordered the locktimes based on their representation as a `u32`, which is not
+/// a semantically meaningful order, and therefore the ordering on [`Transaction`] itself is not
+/// semantically meaningful either.
 #[derive(Clone, PartialEq, Eq, Debug, Hash)]
 #[cfg(feature = "alloc")]
 pub struct Transaction {
@@ -150,15 +183,22 @@ impl Transaction {
 
     /// Computes a "normalized TXID" which does not include any signatures.
     ///
-    /// This function is needed only for legacy (pre-Segwit or P2SH-wrapped segwit version 0)
-    /// applications. This method clears the `script_sig` field of each input, which in Segwit
-    /// transactions is already empty, so for Segwit transactions the ntxid will be equal to the
-    /// txid, and you should simply use the latter.
+    /// This function is needed only for legacy (pre-SegWit or P2SH-wrapped SegWit version 0)
+    /// applications. This method clears the `script_sig` and `witness` fields of each input. The
+    /// `script_sig` in SegWit transactions is already empty, so for SegWit transactions the ntxid
+    /// will be equal to the txid, and you should simply use the latter.
     ///
     /// This gives a way to identify a transaction that is "the same" as another in the sense of
     /// having the same inputs and outputs.
+    ///
+    /// A coinbase `script_sig` is not a signature and may contain a BIP-0034 height commitment, so
+    /// for a coinbase transaction the ntxid is equal to the txid.
     #[doc(alias = "ntxid")]
     pub fn compute_ntxid(&self) -> Ntxid {
+        if self.is_coinbase() {
+            return Ntxid::from_byte_array(self.compute_txid().to_byte_array());
+        }
+
         let normalized = Self {
             version: self.version,
             lock_time: self.lock_time,
@@ -180,7 +220,8 @@ impl Transaction {
     ///
     /// Hashes the transaction **excluding** the SegWit data (i.e. the marker, flag bytes, and the
     /// witness fields themselves). For non-SegWit transactions which do not have any SegWit data,
-    /// this will be equal to [`Transaction::compute_wtxid()`].
+    /// this will be equal to [`Transaction::compute_wtxid()`], except for zero-input transactions,
+    /// which always use the SegWit serialization.
     #[doc(alias = "txid")]
     #[inline]
     pub fn compute_txid(&self) -> Txid {
@@ -192,7 +233,8 @@ impl Transaction {
     ///
     /// Hashes the transaction **including** all SegWit data (i.e. the marker, flag bytes, and the
     /// witness fields themselves). For non-SegWit transactions which do not have any SegWit data,
-    /// this will be equal to [`Transaction::compute_txid()`].
+    /// this will be equal to [`Transaction::compute_txid()`], except for zero-input transactions,
+    /// which always use the SegWit serialization.
     #[doc(alias = "wtxid")]
     #[inline]
     pub fn compute_wtxid(&self) -> Wtxid {
@@ -216,8 +258,10 @@ impl Transaction {
     ///
     /// The first transaction in the block distributes the mining reward and is called the coinbase
     /// transaction. It is impossible to check if the transaction is first in the block, so this
-    /// function checks the structure of the transaction instead - the previous output must be
-    /// all-zeros (creates satoshis "out of thin air").
+    /// function checks the structure of the transaction instead - there must be exactly one input
+    /// and its previous output must be [`OutPoint::COINBASE_PREVOUT`] (creates satoshis "out of
+    /// thin air").
+    #[inline]
     #[doc(alias = "is_coin_base")] // method previously had this name
     pub fn is_coinbase(&self) -> bool {
         self.inputs.len() == 1 && self.inputs[0].previous_output == OutPoint::COINBASE_PREVOUT
@@ -246,12 +290,14 @@ impl cmp::Ord for Transaction {
 impl core::str::FromStr for Transaction {
     type Err = FromHexError<TransactionDecoderError>;
 
+    #[inline]
     fn from_str(s: &str) -> Result<Self, Self::Err> { encoding::decode_from_hex(s) }
 }
 
 #[cfg(feature = "alloc")]
 #[cfg(feature = "hex")]
 impl fmt::Display for Transaction {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::Display::fmt(&HexPrimitive(self), f)
     }
@@ -260,6 +306,7 @@ impl fmt::Display for Transaction {
 #[cfg(feature = "alloc")]
 #[cfg(feature = "hex")]
 impl fmt::LowerHex for Transaction {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::LowerHex::fmt(&HexPrimitive(self), f)
     }
@@ -268,6 +315,7 @@ impl fmt::LowerHex for Transaction {
 #[cfg(feature = "alloc")]
 #[cfg(feature = "hex")]
 impl fmt::UpperHex for Transaction {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::UpperHex::fmt(&HexPrimitive(self), f)
     }
@@ -297,13 +345,12 @@ impl From<&Transaction> for Wtxid {
     fn from(tx: &Transaction) -> Self { tx.compute_wtxid() }
 }
 
-/// Trait that abstracts over a transaction identifier i.e., `Txid` and `Wtxid`.
+/// Trait that abstracts over a transaction identifier i.e., [`Txid`] and [`Wtxid`].
 pub(crate) trait TxIdentifier: AsRef<[u8]> {}
 
 impl TxIdentifier for Txid {}
 impl TxIdentifier for Wtxid {}
 
-// Duplicated in `bitcoin`.
 /// The marker MUST be a 1-byte zero value: 0x00. (BIP-0141)
 #[cfg(feature = "alloc")]
 const SEGWIT_MARKER: u8 = 0x00;
@@ -311,13 +358,51 @@ const SEGWIT_MARKER: u8 = 0x00;
 #[cfg(feature = "alloc")]
 const SEGWIT_FLAG: u8 = 0x01;
 
+/// Maximum block weight, and therefore the maximum weight of any single transaction. (BIP-0141)
+#[cfg(feature = "alloc")]
+pub(crate) const MAX_BLOCK_WEIGHT: Weight = Weight::from_wu(4_000_000);
+
+/// Computes the consensus weight of a transaction.
+///
+/// Weight is `4 * base_size + witness_size`, where the base size excludes the SegWit marker, flag
+/// and witness data, all of which contribute a weight of one per byte.
+#[cfg(feature = "alloc")]
+pub(crate) fn transaction_weight(tx: &Transaction) -> Weight {
+    let compact = |n: usize| crate::compact_size_encode(n).as_slice().len();
+
+    let mut base = 4; // version
+    base += compact(tx.inputs.len());
+    for input in &tx.inputs {
+        let script = input.script_sig.len();
+        base += 36 + compact(script) + script + 4; // outpoint + script + sequence
+    }
+    base += compact(tx.outputs.len());
+    for output in &tx.outputs {
+        let script = output.script_pubkey.len();
+        base += 8 + compact(script) + script; // amount + script
+    }
+    base += 4; // lock_time
+
+    let witness = if tx.uses_segwit_serialization() {
+        let mut w = 2; // segwit marker and flag
+        for input in &tx.inputs {
+            w += input.witness.size();
+        }
+        w
+    } else {
+        0
+    };
+
+    Weight::from_wu((base as u64) * 4 + witness as u64)
+}
+
 // This is equivalent to consensus encoding but hashes the fields manually.
 #[cfg(feature = "alloc")]
 fn hash_transaction(tx: &Transaction, uses_segwit_serialization: bool) -> sha256d::Hash {
     use hashes::HashEngine as _;
 
     let mut enc = sha256d::Hash::engine();
-    enc.input(&tx.version.0.to_le_bytes()); // Same as `encode::emit_i32`.
+    enc.input(&tx.version.0.to_le_bytes()); // Same as `Encode for Version`.
 
     if uses_segwit_serialization {
         // BIP-0141 (SegWit) transaction serialization also includes marker and flag.
@@ -329,7 +414,7 @@ fn hash_transaction(tx: &Transaction, uses_segwit_serialization: bool) -> sha256
     let input_len = tx.inputs.len();
     enc.input(crate::compact_size_encode(input_len).as_slice());
     for input in &tx.inputs {
-        // Encode each input same as we do in `Encodable for TxIn`.
+        // Encode each input same as we do in `Encode for TxIn`.
         enc.input(input.previous_output.txid.as_byte_array());
         enc.input(&input.previous_output.vout.to_le_bytes());
 
@@ -337,14 +422,14 @@ fn hash_transaction(tx: &Transaction, uses_segwit_serialization: bool) -> sha256
         enc.input(crate::compact_size_encode(script_sig_bytes.len()).as_slice());
         enc.input(script_sig_bytes);
 
-        enc.input(&input.sequence.0.to_le_bytes());
+        enc.input(&input.sequence.to_consensus_u32().to_le_bytes());
     }
 
     // Encode outputs with leading compact size encoded int.
     let output_len = tx.outputs.len();
     enc.input(crate::compact_size_encode(output_len).as_slice());
     for output in &tx.outputs {
-        // Encode each output same as we do in `Encodable for TxOut`.
+        // Encode each output same as we do in `Encode for TxOut`.
         enc.input(&output.amount.to_sat().to_le_bytes());
 
         let script_pubkey_bytes = output.script_pubkey.as_bytes();
@@ -355,16 +440,13 @@ fn hash_transaction(tx: &Transaction, uses_segwit_serialization: bool) -> sha256
     if uses_segwit_serialization {
         // BIP-0141 (SegWit) transaction serialization also includes the witness data.
         for input in &tx.inputs {
-            // Same as `Encodable for Witness`.
-            enc.input(crate::compact_size_encode(input.witness.len()).as_slice());
-            for element in &input.witness {
-                enc.input(crate::compact_size_encode(element.len()).as_slice());
-                enc.input(element);
-            }
+            // Hash the full witness encoding. Iterating elements by hand drops any item larger
+            // than `Witness::iter` will yield, which would let differing witnesses share a wtxid.
+            hashes::encode_to_engine(&input.witness, &mut enc);
         }
     }
 
-    // Same as `Encodable for absolute::LockTime`.
+    // Same as `Encode for absolute::LockTime`.
     enc.input(&tx.lock_time.to_consensus_u32().to_le_bytes());
 
     sha256d::Hash::from_engine(enc)
@@ -385,7 +467,7 @@ impl encoding::Encode for Transaction {
 
         if self.uses_segwit_serialization() {
             let segwit = ArrayEncoder::without_length_prefix([0x00, 0x01]);
-            let witnesses = WitnessesEncoder::new(self.inputs.as_slice());
+            let witnesses = WitnessesEncoder::from_inputs(self.inputs.as_slice());
             TransactionEncoder::new(Encoder6::new(
                 version,
                 Some(segwit),
@@ -416,13 +498,25 @@ type TransactionEncoderInner<'e> = Encoder6<
 >;
 
 #[cfg(feature = "alloc")]
-encoding::encoder_newtype! {
+encoding::encoder_newtype_exact! {
     /// The encoder for the [`Transaction`] type.
     #[derive(Debug, Clone)]
     pub struct TransactionEncoder<'e>(TransactionEncoderInner<'e>);
 }
 
 /// The decoder for the [`Transaction`] type.
+///
+/// As well as checking the encoding, the decoder rejects some transactions that cannot be valid
+/// in a block. Decoding fails if the transaction:
+///
+/// * Has no outputs.
+/// * Is heavier than the maximum block weight.
+/// * Has more than one input and any of them spends the null (coinbase) prevout.
+/// * Is a coinbase transaction with a `script_sig` shorter than 2 or longer than 100 bytes.
+/// * Spends the same outpoint more than once.
+/// * Has outputs whose total value exceeds [`Amount::MAX`].
+/// * Has inputs and uses the SegWit serialization but all of its witnesses are empty. Zero-input
+///   transactions use SegWit serialization to avoid ambiguity (see [`Transaction`]).
 #[cfg(feature = "alloc")]
 #[derive(Debug, Clone)]
 pub struct TransactionDecoder {
@@ -432,6 +526,7 @@ pub struct TransactionDecoder {
 #[cfg(feature = "alloc")]
 impl TransactionDecoder {
     /// Constructs a new [`TransactionDecoder`].
+    #[inline]
     pub const fn new() -> Self {
         Self { state: TransactionDecoderState::Version(VersionDecoder::new()) }
     }
@@ -439,11 +534,12 @@ impl TransactionDecoder {
 
 #[cfg(feature = "alloc")]
 impl Default for TransactionDecoder {
+    #[inline]
     fn default() -> Self { Self::new() }
 }
 
 #[cfg(feature = "alloc")]
-#[allow(clippy::too_many_lines)] // TODO: Can we clean this up?
+#[allow(clippy::too_many_lines)] // State machine, kind of to be expected.
 impl encoding::Decoder for TransactionDecoder {
     type Output = Transaction;
     type Error = TransactionDecoderError;
@@ -458,31 +554,35 @@ impl encoding::Decoder for TransactionDecoder {
             // Attempt to push to the currently-active decoder and return early on success.
             match &mut self.state {
                 State::Version(decoder) => {
-                    if decoder.push_bytes(bytes).map_err(|e| E(Inner::Version(e)))?.needs_more() {
+                    if decoder.push_bytes(bytes).map_err(Inner::Version).map_err(E)?.needs_more() {
                         // Still more bytes required.
                         return Ok(DecoderStatus::NeedsMore);
                     }
                 }
-                State::Inputs(_, _, decoder) =>
-                    if decoder.push_bytes(bytes).map_err(|e| E(Inner::Inputs(e)))?.needs_more() {
+                State::Inputs(_, _, decoder) => {
+                    if decoder.push_bytes(bytes).map_err(Inner::Inputs).map_err(E)?.needs_more() {
                         return Ok(DecoderStatus::NeedsMore);
-                    },
+                    }
+                }
                 State::SegwitFlag(_) =>
                     if bytes.is_empty() {
                         return Ok(DecoderStatus::NeedsMore);
                     },
-                State::Outputs(_, _, _, decoder) =>
-                    if decoder.push_bytes(bytes).map_err(|e| E(Inner::Outputs(e)))?.needs_more() {
+                State::Outputs(_, _, _, decoder) => {
+                    if decoder.push_bytes(bytes).map_err(Inner::Outputs).map_err(E)?.needs_more() {
                         return Ok(DecoderStatus::NeedsMore);
-                    },
-                State::Witnesses(_, _, _, _, decoder) =>
-                    if decoder.push_bytes(bytes).map_err(|e| E(Inner::Witness(e)))?.needs_more() {
+                    }
+                }
+                State::Witnesses(_, _, _, _, decoder) => {
+                    if decoder.push_bytes(bytes).map_err(Inner::Witness).map_err(E)?.needs_more() {
                         return Ok(DecoderStatus::NeedsMore);
-                    },
-                State::LockTime(_, _, _, decoder) =>
-                    if decoder.push_bytes(bytes).map_err(|e| E(Inner::LockTime(e)))?.needs_more() {
+                    }
+                }
+                State::LockTime(_, _, _, decoder) => {
+                    if decoder.push_bytes(bytes).map_err(Inner::LockTime).map_err(E)?.needs_more() {
                         return Ok(DecoderStatus::NeedsMore);
-                    },
+                    }
+                }
                 State::Done(..) => return Ok(DecoderStatus::Ready),
                 State::Errored => panic!("call to push_bytes() after decoder errored"),
             }
@@ -490,11 +590,11 @@ impl encoding::Decoder for TransactionDecoder {
             // If the above failed, end the current decoder and go to the next state.
             match mem::replace(&mut self.state, State::Errored) {
                 State::Version(decoder) => {
-                    let version = decoder.end().map_err(|e| E(Inner::Version(e)))?;
+                    let version = decoder.end().map_err(Inner::Version).map_err(E)?;
                     self.state = State::Inputs(version, Attempt::First, VecDecoder::<TxIn>::new());
                 }
                 State::Inputs(version, attempt, decoder) => {
-                    let inputs = decoder.end().map_err(|e| E(Inner::Inputs(e)))?;
+                    let inputs = decoder.end().map_err(Inner::Inputs).map_err(E)?;
 
                     if Attempt::First == attempt {
                         if inputs.is_empty() {
@@ -526,7 +626,7 @@ impl encoding::Decoder for TransactionDecoder {
                     self.state = State::Inputs(version, Attempt::Second, VecDecoder::<TxIn>::new());
                 }
                 State::Outputs(version, inputs, is_segwit, decoder) => {
-                    let outputs = decoder.end().map_err(|e| E(Inner::Outputs(e)))?;
+                    let outputs = decoder.end().map_err(Inner::Outputs).map_err(E)?;
                     // Handle the zero-input case described in the `Transaction` docs.
                     if is_segwit == IsSegwit::Yes && !inputs.is_empty() {
                         self.state = State::Witnesses(
@@ -544,7 +644,7 @@ impl encoding::Decoder for TransactionDecoder {
                 State::Witnesses(version, mut inputs, outputs, iteration, decoder) => {
                     let iteration = iteration.0;
 
-                    inputs[iteration].witness = decoder.end().map_err(|e| E(Inner::Witness(e)))?;
+                    inputs[iteration].witness = decoder.end().map_err(Inner::Witness).map_err(E)?;
                     if iteration < inputs.len() - 1 {
                         self.state = State::Witnesses(
                             version,
@@ -563,7 +663,7 @@ impl encoding::Decoder for TransactionDecoder {
                     }
                 }
                 State::LockTime(version, inputs, outputs, decoder) => {
-                    let lock_time = decoder.end().map_err(|e| E(Inner::LockTime(e)))?;
+                    let lock_time = decoder.end().map_err(Inner::LockTime).map_err(E)?;
                     self.state = State::Done(Transaction { version, lock_time, inputs, outputs });
                     return Ok(DecoderStatus::Ready);
                 }
@@ -590,6 +690,12 @@ impl encoding::Decoder for TransactionDecoder {
                 // Reject transactions with no outputs
                 if tx.outputs.is_empty() {
                     return Err(E(Inner::NoOutputs));
+                }
+                // A transaction heavier than a whole block can never be valid; reject it before
+                // the more expensive checks below.
+                let weight = transaction_weight(&tx);
+                if weight > MAX_BLOCK_WEIGHT {
+                    return Err(E(Inner::TransactionTooHeavy(weight.to_wu())));
                 }
                 // check for null prevout in non-coinbase txs
                 if tx.inputs.len() > 1 {
@@ -623,7 +729,7 @@ impl encoding::Decoder for TransactionDecoder {
                 let mut total_out: u64 = 0;
                 for output in &tx.outputs {
                     total_out = total_out.saturating_add(output.amount.to_sat());
-                    if total_out > Amount::MAX_MONEY.to_sat() {
+                    if total_out > Amount::MAX.to_sat() {
                         return Err(E(Inner::OutputValueSumTooLarge(total_out)));
                     }
                 }
@@ -660,18 +766,18 @@ enum TransactionDecoderState {
     Version(VersionDecoder),
     /// Decoding the transaction inputs.
     Inputs(Version, Attempt, VecDecoder<TxIn>),
-    /// Decoding the segwit flag.
+    /// Decoding the SegWit flag.
     SegwitFlag(Version),
     /// Decoding the transaction outputs.
     Outputs(Version, Vec<TxIn>, IsSegwit, VecDecoder<TxOut>),
-    /// Decoding the segwit transaction witnesses.
+    /// Decoding the SegWit transaction witnesses.
     Witnesses(Version, Vec<TxIn>, Vec<TxOut>, Iteration, WitnessDecoder),
     /// Decoding the transaction lock time.
     LockTime(Version, Vec<TxIn>, Vec<TxOut>, LockTimeDecoder),
     /// Done decoding the [`Transaction`].
     Done(Transaction),
-    /// When `end()`ing a sub-decoder, encountered an error which prevented us
-    /// from constructing the next sub-decoder.
+    /// When `end()`ing a sub-decoder, encountered an error which prevented us from constructing the
+    /// next sub-decoder.
     Errored,
 }
 
@@ -685,14 +791,46 @@ enum Attempt {
     Second,
 }
 
-/// Boolean used to track whether or not this transaction uses segwit encoding.
+/// Boolean used to track whether or not this transaction uses SegWit encoding.
 #[cfg(feature = "alloc")]
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 enum IsSegwit {
-    /// Yes so uses segwit encoding.
+    /// Yes so uses SegWit encoding.
     Yes,
-    /// No segwit flag, marker, or witnesses.
+    /// No SegWit flag, marker, or witnesses.
     No,
+}
+
+/// An iterator that yields [`WitnessEncoder`]s for each transaction input.
+#[cfg(feature = "alloc")]
+#[derive(Debug, Clone)]
+struct WitnessIter<'e> {
+    inputs: core::slice::Iter<'e, TxIn>,
+}
+
+#[cfg(feature = "alloc")]
+impl<'e> Iterator for WitnessIter<'e> {
+    type Item = WitnessEncoder<'e>;
+
+    fn next(&mut self) -> Option<WitnessEncoder<'e>> {
+        self.inputs.next().map(|input| input.witness.encoder())
+    }
+}
+
+#[cfg(feature = "alloc")]
+encoding::encoder_newtype_exact! {
+    /// Encodes the witnesses from a list of inputs.
+    #[derive(Debug, Clone)]
+    struct WitnessesEncoder<'e>(IterEncoder<WitnessIter<'e>>);
+}
+
+#[cfg(feature = "alloc")]
+impl<'e> WitnessesEncoder<'e> {
+    /// Constructs a new encoder for all witnesses in a list of transaction inputs.
+    #[inline]
+    pub fn from_inputs(inputs: &'e [TxIn]) -> Self {
+        Self::new(IterEncoder::new(WitnessIter { inputs: inputs.iter() }))
+    }
 }
 
 /// How many times we have state transitioned to encoding a witness (zero-based).
@@ -702,9 +840,8 @@ struct Iteration(usize);
 
 /// Bitcoin transaction input.
 ///
-/// It contains the location of the previous transaction's output
-/// that it spends, and the set of scripts that satisfy its spending
-/// conditions.
+/// It contains the location of the previous transaction's output that it spends, and the set of
+/// scripts that satisfy its spending conditions.
 ///
 /// # Bitcoin Core References
 ///
@@ -714,19 +851,24 @@ struct Iteration(usize);
 pub struct TxIn {
     /// The reference to the previous output that is being used as an input.
     pub previous_output: OutPoint,
-    /// The script which pushes values on the stack which will cause
-    /// the referenced output's script to be accepted.
+    /// The script which pushes values on the stack which will cause the referenced output's script
+    /// to be accepted.
     pub script_sig: ScriptSigBuf,
-    /// The sequence number, which suggests to miners which of two
-    /// conflicting transactions should be preferred, or 0xFFFFFFFF
-    /// to ignore this feature. This is generally never used since
-    /// the miner behavior cannot be enforced.
+    /// The sequence number.
+    ///
+    /// Used to enable the transaction lock time, to encode a relative lock time ([BIP-0068]) and to
+    /// signal replaceability ([BIP-0125]).
+    ///
+    /// [BIP-0068]: <https://github.com/bitcoin/bips/blob/master/bip-0068.mediawiki>
+    /// [BIP-0125]: <https://github.com/bitcoin/bips/blob/master/bip-0125.mediawiki>
     pub sequence: Sequence,
-    /// Witness data: an array of byte-arrays.
-    /// Note that this field is *not* (de)serialized with the rest of the `TxIn` in
-    /// Encodable/Decodable, as it is (de)serialized at the end of the full
-    /// Transaction. It *is* (de)serialized with the rest of the `TxIn` in other
-    /// (de)serialization routines.
+    /// Witness data.
+    ///
+    /// Note that this field is *not* (de)serialized with the rest of the [`TxIn`] in
+    /// [`Encode`]/[`Decode`], as it is (de)serialized at the end of the full [`Transaction`].
+    ///
+    /// [`Encode`]: encoding::Encode
+    /// [`Decode`]: encoding::Decode
     pub witness: Witness,
 }
 
@@ -734,9 +876,9 @@ pub struct TxIn {
 impl TxIn {
     /// An empty transaction input with the previous output as for a coinbase transaction.
     ///
-    /// This has a 0-byte scriptSig which is **invalid** per consensus rules
-    /// (coinbase scriptSig must be 2-100 bytes). This is kept for backwards compatibility
-    /// in PSBT workflows where the scriptSig is filled in later.
+    /// This has a 0-byte scriptSig which is **invalid** per consensus rules (coinbase scriptSig
+    /// must be 2-100 bytes). This is kept for backwards compatibility in PSBT workflows where the
+    /// scriptSig is filled in later.
     pub const EMPTY_COINBASE: Self = Self {
         previous_output: OutPoint::COINBASE_PREVOUT,
         script_sig: ScriptSigBuf::new(),
@@ -746,12 +888,8 @@ impl TxIn {
 }
 
 #[cfg(feature = "alloc")]
-encoding::encoder_newtype_exact! {
-    /// The encoder for the [`TxIn`] type.
-    #[derive(Debug, Clone)]
-    pub struct TxInEncoder<'e>(
-        Encoder3<OutPointEncoder<'e>, ScriptEncoder<'e>, SequenceEncoder<'e>>
-    );
+impl encoding::Decode for TxIn {
+    type Decoder = TxInDecoder;
 }
 
 #[cfg(feature = "alloc")]
@@ -761,6 +899,7 @@ impl encoding::Encode for TxIn {
     where
         Self: 'e;
 
+    #[inline]
     fn encoder(&self) -> Self::Encoder<'_> {
         TxInEncoder::new(Encoder3::new(
             self.previous_output.encoder(),
@@ -770,57 +909,13 @@ impl encoding::Encode for TxIn {
     }
 }
 
-/// Encodes the witnesses from a list of inputs.
 #[cfg(feature = "alloc")]
-#[derive(Debug, Clone)]
-pub struct WitnessesEncoder<'e> {
-    inputs: &'e [TxIn],
-    /// Encoder for the current witness being encoded.
-    cur_enc: Option<WitnessEncoder<'e>>,
-}
-
-#[cfg(feature = "alloc")]
-impl<'e> WitnessesEncoder<'e> {
-    /// Constructs a new encoder for all witnesses in a list of transaction inputs.
-    pub fn new(inputs: &'e [TxIn]) -> Self {
-        Self { inputs, cur_enc: inputs.first().map(|input| input.witness.encoder()) }
-    }
-}
-
-#[cfg(feature = "alloc")]
-impl encoding::Encoder for WitnessesEncoder<'_> {
-    #[inline]
-    fn current_chunk(&self) -> &[u8] {
-        self.cur_enc.as_ref().map(WitnessEncoder::current_chunk).unwrap_or_default()
-    }
-
-    #[inline]
-    fn advance(&mut self) -> EncoderStatus {
-        let Some(cur) = self.cur_enc.as_mut() else {
-            return EncoderStatus::Finished;
-        };
-
-        loop {
-            // On subsequent calls, attempt to advance the current encoder and return
-            // success if this succeeds.
-            if cur.advance().has_more() {
-                return EncoderStatus::HasMore;
-            }
-            // self.inputs guaranteed to be non-empty if cur_enc is non-None.
-            self.inputs = &self.inputs[1..];
-
-            // If advancing the current encoder failed, attempt to move to the next encoder.
-            if let Some(input) = self.inputs.first() {
-                *cur = input.witness.encoder();
-                if !cur.current_chunk().is_empty() {
-                    return EncoderStatus::HasMore;
-                }
-            } else {
-                self.cur_enc = None; // shortcut the next call to advance()
-                return EncoderStatus::Finished;
-            }
-        }
-    }
+encoding::encoder_newtype_exact! {
+    /// The encoder for the [`TxIn`] type.
+    #[derive(Debug, Clone)]
+    pub struct TxInEncoder<'e>(
+        Encoder3<OutPointEncoder<'e>, ScriptEncoder<'e>, SequenceEncoder<'e>>
+    );
 }
 
 #[cfg(feature = "alloc")]
@@ -849,16 +944,10 @@ crate::decoder_newtype! {
     }
 }
 
-#[cfg(feature = "alloc")]
-impl encoding::Decode for TxIn {
-    type Decoder = TxInDecoder;
-}
-
 /// Bitcoin transaction output.
 ///
-/// Defines new coins to be created as a result of the transaction,
-/// along with spending conditions ("script", aka "output script"),
-/// which an input spending it must satisfy.
+/// Defines new coins to be created as a result of the transaction, along with spending conditions
+/// ("script", aka "output script"), which an input spending it must satisfy.
 ///
 /// An output that is not yet spent by an input is called Unspent Transaction Output ("UTXO").
 ///
@@ -875,22 +964,28 @@ pub struct TxOut {
 }
 
 #[cfg(feature = "alloc")]
-encoding::encoder_newtype_exact! {
-    /// The encoder for the [`TxOut`] type.
-    #[derive(Debug, Clone)]
-    pub struct TxOutEncoder<'e>(Encoder2<AmountEncoder<'e>, ScriptEncoder<'e>>);
-}
-
-#[cfg(feature = "alloc")]
 impl encoding::Encode for TxOut {
     type Encoder<'e>
         = TxOutEncoder<'e>
     where
         Self: 'e;
 
+    #[inline]
     fn encoder(&self) -> Self::Encoder<'_> {
         TxOutEncoder::new(Encoder2::new(self.amount.encoder(), self.script_pubkey.encoder()))
     }
+}
+
+#[cfg(feature = "alloc")]
+impl encoding::Decode for TxOut {
+    type Decoder = TxOutDecoder;
+}
+
+#[cfg(feature = "alloc")]
+encoding::encoder_newtype_exact! {
+    /// The encoder for the [`TxOut`] type.
+    #[derive(Debug, Clone)]
+    pub struct TxOutEncoder<'e>(Encoder2<AmountEncoder<'e>, ScriptEncoder<'e>>);
 }
 
 #[cfg(feature = "alloc")]
@@ -915,11 +1010,6 @@ crate::decoder_newtype! {
     }
 }
 
-#[cfg(feature = "alloc")]
-impl encoding::Decode for TxOut {
-    type Decoder = TxOutDecoder;
-}
-
 /// A reference to a transaction output.
 ///
 /// # Bitcoin Core References
@@ -937,31 +1027,11 @@ impl OutPoint {
     /// The number of bytes that an outpoint contributes to the size of a transaction.
     pub const SIZE: usize = 32 + 4; // The serialized lengths of txid and vout.
 
-    /// The `OutPoint` used in a coinbase prevout.
+    /// The [`OutPoint`] used in a coinbase prevout.
     ///
     /// This is used as the dummy input for coinbase transactions because they don't have any
     /// previous outputs. In other words, does not point to a real transaction.
     pub const COINBASE_PREVOUT: Self = Self { txid: Txid::COINBASE_PREVOUT, vout: u32::MAX };
-}
-
-encoding::encoder_newtype_exact! {
-    /// The encoder for the [`OutPoint`] type.
-    #[derive(Debug, Clone)]
-    pub struct OutPointEncoder<'e>(Encoder2<BytesEncoder<'e>, ArrayEncoder<4>>);
-}
-
-impl encoding::Encode for OutPoint {
-    type Encoder<'e>
-        = OutPointEncoder<'e>
-    where
-        Self: 'e;
-
-    fn encoder(&self) -> Self::Encoder<'_> {
-        OutPointEncoder::new(Encoder2::new(
-            BytesEncoder::without_length_prefix(self.txid.as_byte_array()),
-            ArrayEncoder::without_length_prefix(self.vout.to_le_bytes()),
-        ))
-    }
 }
 
 #[cfg(feature = "hex")]
@@ -1012,6 +1082,31 @@ fn parse_vout(s: &str) -> Result<u32, ParseOutPointError> {
     parse_int::int_from_str(s).map_err(ParseOutPointError::Vout)
 }
 
+impl encoding::Encode for OutPoint {
+    type Encoder<'e>
+        = OutPointEncoder<'e>
+    where
+        Self: 'e;
+
+    #[inline]
+    fn encoder(&self) -> Self::Encoder<'_> {
+        OutPointEncoder::new(Encoder2::new(
+            BytesEncoder::without_length_prefix(self.txid.as_byte_array()),
+            ArrayEncoder::without_length_prefix(self.vout.to_le_bytes()),
+        ))
+    }
+}
+
+impl encoding::Decode for OutPoint {
+    type Decoder = OutPointDecoder;
+}
+
+encoding::encoder_newtype_exact! {
+    /// The encoder for the [`OutPoint`] type.
+    #[derive(Debug, Clone)]
+    pub struct OutPointEncoder<'e>(Encoder2<BytesEncoder<'e>, ArrayEncoder<4>>);
+}
+
 crate::decoder_newtype! {
     /// The decoder for the [`OutPoint`] type.
     // 32 for the txid + 4 for the vout
@@ -1032,10 +1127,6 @@ crate::decoder_newtype! {
     }
 }
 
-impl encoding::Decode for OutPoint {
-    type Decoder = OutPointDecoder;
-}
-
 #[cfg(feature = "serde")]
 impl Serialize for OutPoint {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -1050,7 +1141,7 @@ impl Serialize for OutPoint {
             let mut state = serializer.serialize_struct("OutPoint", 2)?;
             // serializing as an array was found in the past to break for some serializers so we use
             // a slice instead. This causes 8 bytes to be prepended for the length (even though this
-            // is a bit silly because know the length).
+            // is a bit silly because we know the length).
             state.serialize_field("txid", self.txid.as_byte_array().as_slice())?;
             state.serialize_field("vout", &self.vout.to_le_bytes())?;
             state.end()
@@ -1084,13 +1175,6 @@ impl<'de> Deserialize<'de> for OutPoint {
 
             deserializer.deserialize_str(StringVisitor)
         } else {
-            #[derive(Deserialize)]
-            #[serde(field_identifier, rename_all = "lowercase")]
-            enum Field {
-                Txid,
-                Vout,
-            }
-
             struct OutPointVisitor;
 
             impl<'de> de::Visitor<'de> for OutPointVisitor {
@@ -1106,8 +1190,9 @@ impl<'de> Deserialize<'de> for OutPoint {
                 {
                     let txid =
                         seq.next_element()?.ok_or_else(|| de::Error::invalid_length(0, &self))?;
-                    let vout =
+                    let bytes: [u8; 4] =
                         seq.next_element()?.ok_or_else(|| de::Error::invalid_length(1, &self))?;
+                    let vout = u32::from_le_bytes(bytes);
                     Ok(OutPoint { txid, vout })
                 }
 
@@ -1120,14 +1205,14 @@ impl<'de> Deserialize<'de> for OutPoint {
 
                     while let Some(key) = map.next_key()? {
                         match key {
-                            Field::Txid => {
+                            OutPointField::Txid => {
                                 if txid.is_some() {
                                     return Err(de::Error::duplicate_field("txid"));
                                 }
                                 let bytes: [u8; 32] = map.next_value()?;
                                 txid = Some(Txid::from_byte_array(bytes));
                             }
-                            Field::Vout => {
+                            OutPointField::Vout => {
                                 if vout.is_some() {
                                     return Err(de::Error::duplicate_field("vout"));
                                 }
@@ -1144,15 +1229,70 @@ impl<'de> Deserialize<'de> for OutPoint {
                 }
             }
 
-            const FIELDS: &[&str] = &["txid", "vout"];
-            deserializer.deserialize_struct("OutPoint", FIELDS, OutPointVisitor)
+            deserializer.deserialize_struct("OutPoint", OutPointField::NAMES, OutPointVisitor)
         }
+    }
+}
+
+/// A field of [`OutPoint`] when deserializing from a non-human-readable format.
+#[cfg(feature = "serde")]
+enum OutPointField {
+    Txid,
+    Vout,
+}
+
+#[cfg(feature = "serde")]
+impl OutPointField {
+    const NAMES: &'static [&'static str] = &["txid", "vout"];
+}
+
+#[cfg(feature = "serde")]
+impl<'de> Deserialize<'de> for OutPointField {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct FieldVisitor;
+
+        impl de::Visitor<'_> for FieldVisitor {
+            type Value = OutPointField;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("field identifier")
+            }
+
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                match v {
+                    0 => Ok(OutPointField::Txid),
+                    1 => Ok(OutPointField::Vout),
+                    _ => Err(E::invalid_value(
+                        de::Unexpected::Unsigned(v),
+                        &"field index 0 <= i < 2",
+                    )),
+                }
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                self.visit_bytes(v.as_bytes())
+            }
+
+            fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Self::Value, E> {
+                match v {
+                    b"txid" => Ok(OutPointField::Txid),
+                    b"vout" => Ok(OutPointField::Vout),
+                    _ => {
+                        let v = crate::prelude::String::from_utf8_lossy(v);
+                        Err(E::unknown_field(&v, OutPointField::NAMES))
+                    }
+                }
+            }
+        }
+
+        deserializer.deserialize_identifier(FieldVisitor)
     }
 }
 
 /// The transaction version.
 ///
-/// Currently, as specified by [BIP-0068] and [BIP-0431], version 1, 2, and 3 are considered standard.
+/// Currently, as specified by [BIP-0068] and [BIP-0431], version 1, 2, and 3 are considered
+/// standard.
 ///
 /// Standardness of the inner `u32` is not an invariant because you are free to create transactions
 /// of any version, transactions with non-standard version numbers will not be relayed by the
@@ -1161,7 +1301,6 @@ impl<'de> Deserialize<'de> for OutPoint {
 /// [BIP-0068]: https://github.com/bitcoin/bips/blob/master/bip-0068.mediawiki
 /// [BIP-0431]: https://github.com/bitcoin/bips/blob/master/bip-0431.mediawiki
 #[derive(Copy, PartialEq, Eq, Clone, Debug, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Version(u32);
 
 impl Version {
@@ -1180,16 +1319,16 @@ impl Version {
     #[inline]
     pub const fn maybe_non_standard(version: u32) -> Self { Self(version) }
 
-    /// Returns the inner `u32` value of this `Version`.
+    /// Returns the inner `u32` value of this [`Version`].
     #[inline]
     pub const fn to_u32(self) -> u32 { self.0 }
 
-    /// Returns true if this transaction version number is considered standard.
+    /// Returns `true` if this transaction version number is considered standard.
     ///
-    /// The behavior of this method matches whatever Bitcoin Core considers standard at the time
-    /// of the release and may change in future versions to accommodate new standard versions.
-    /// As of Bitcoin Core 28.0 ([release notes](https://bitcoincore.org/en/releases/28.0/)),
-    /// versions 1, 2, and 3 are considered standard.
+    /// The behavior of this method matches whatever Bitcoin Core considers standard at the time of
+    /// the release and may change in future versions to accommodate new standard versions. As of
+    /// Bitcoin Core 28.0 ([release notes](https://bitcoincore.org/en/releases/28.0/)), versions 1,
+    /// 2, and 3 are considered standard.
     #[inline]
     pub const fn is_standard(self) -> bool {
         self.0 == Self::ONE.0 || self.0 == Self::TWO.0 || self.0 == Self::THREE.0
@@ -1226,19 +1365,46 @@ impl From<Version> for u32 {
     fn from(version: Version) -> Self { version.0 }
 }
 
-encoding::encoder_newtype_exact! {
-    /// The encoder for the [`Version`] type.
-    #[derive(Debug, Clone)]
-    pub struct VersionEncoder<'e>(encoding::ArrayEncoder<4>);
+#[cfg(feature = "serde")]
+impl Serialize for Version {
+    #[inline]
+    fn serialize<S>(&self, s: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        u32::serialize(&self.to_u32(), s)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> Deserialize<'de> for Version {
+    #[inline]
+    fn deserialize<D>(d: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(Self::maybe_non_standard(u32::deserialize(d)?))
+    }
 }
 
 impl encoding::Encode for Version {
     type Encoder<'e> = VersionEncoder<'e>;
+    #[inline]
     fn encoder(&self) -> Self::Encoder<'_> {
         VersionEncoder::new(encoding::ArrayEncoder::without_length_prefix(
             self.to_u32().to_le_bytes(),
         ))
     }
+}
+
+impl encoding::Decode for Version {
+    type Decoder = VersionDecoder;
+}
+
+encoding::encoder_newtype_exact! {
+    /// The encoder for the [`Version`] type.
+    #[derive(Debug, Clone)]
+    pub struct VersionEncoder<'e>(encoding::ArrayEncoder<4>);
 }
 
 crate::decoder_newtype! {
@@ -1254,10 +1420,6 @@ crate::decoder_newtype! {
         let n = u32::from_le_bytes(bytes);
         Ok(Version::maybe_non_standard(n))
     }
-}
-
-impl encoding::Decode for Version {
-    type Decoder = VersionDecoder;
 }
 
 /// Error types for Bitcoin transactions.
@@ -1277,7 +1439,9 @@ pub mod error {
     #[cfg(feature = "alloc")]
     use crate::witness::WitnessDecoderError;
 
-    /// An error consensus decoding a `Transaction`.
+    /// An error consensus decoding a [`Transaction`].
+    ///
+    /// [`Transaction`]: super::Transaction
     #[cfg(feature = "alloc")]
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct TransactionDecoderError(pub(super) TransactionDecoderErrorInner);
@@ -1287,7 +1451,7 @@ pub mod error {
     pub(super) enum TransactionDecoderErrorInner {
         /// Error while decoding the `version`.
         Version(VersionDecoderError),
-        /// We only support segwit flag value 0x01.
+        /// We only support SegWit flag value 0x01.
         UnsupportedSegwitFlag(u8),
         /// Error while decoding the `inputs`.
         Inputs(encoding::VecDecoderError<TxInDecoderError>),
@@ -1295,12 +1459,12 @@ pub mod error {
         Outputs(encoding::VecDecoderError<TxOutDecoderError>),
         /// Error while decoding one of the witnesses.
         Witness(WitnessDecoderError),
-        /// Non-empty Segwit transaction with no witnesses.
+        /// Non-empty SegWit transaction with no witnesses.
         NoWitnesses,
         /// Error while decoding the `lock_time`.
         LockTime(LockTimeDecoderError),
-        /// Attempt to call `end()` before the transaction was complete. Holds
-        /// a description of the current state.
+        /// Attempt to call `end()` before the transaction was complete. Holds a description of the
+        /// current state.
         EarlyEnd(&'static str),
         /// Null prevout in non-coinbase transaction.
         NullPrevoutInNonCoinbase(usize),
@@ -1308,16 +1472,19 @@ pub mod error {
         CoinbaseScriptSigTooSmall(usize),
         /// Coinbase scriptSig is too large (must be at most 100 bytes).
         CoinbaseScriptSigTooLarge(usize),
-        /// Transaction has duplicate inputs (this check prevents CVE-2018-17144 ).
+        /// Transaction has duplicate inputs (this check prevents CVE-2018-17144).
         DuplicateInput(OutPoint),
-        /// Sum of output values exceeds `MAX_MONEY`
+        /// Sum of output values exceeds `MAX_MONEY`.
         OutputValueSumTooLarge(u64),
         /// Transaction has no outputs.
         NoOutputs,
+        /// Transaction weight exceeds the maximum block weight.
+        TransactionTooHeavy(u64),
     }
 
     #[cfg(feature = "alloc")]
     impl From<Infallible> for TransactionDecoderError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
@@ -1329,25 +1496,36 @@ pub mod error {
             match self.0 {
                 E::Version(ref e) => write_err!(f, "transaction decoder error"; e),
                 E::UnsupportedSegwitFlag(v) => {
-                    write!(f, "we only support segwit flag value 0x01: {}", v)
+                    write!(f, "we only support SegWit flag value 0x01: {}", v)
                 }
                 E::Inputs(ref e) => write_err!(f, "transaction decoder error"; e),
                 E::Outputs(ref e) => write_err!(f, "transaction decoder error"; e),
                 E::Witness(ref e) => write_err!(f, "transaction decoder error"; e),
-                E::NoWitnesses => write!(f, "non-empty Segwit transaction with no witnesses"),
+                E::NoWitnesses => write!(f, "non-empty SegWit transaction with no witnesses"),
                 E::LockTime(ref e) => write_err!(f, "transaction decoder error"; e),
                 E::EarlyEnd(s) => write!(f, "early end of transaction (still decoding {})", s),
-                E::NullPrevoutInNonCoinbase(index) =>
-                    write!(f, "null prevout in non-coinbase transaction at input {}", index),
-                E::CoinbaseScriptSigTooSmall(len) =>
-                    write!(f, "coinbase scriptSig too small: {} bytes (min 2)", len),
-                E::CoinbaseScriptSigTooLarge(len) =>
-                    write!(f, "coinbase scriptSig too large: {} bytes (max 100)", len),
-                E::DuplicateInput(ref outpoint) =>
-                    write!(f, "duplicate input: {:?}:{}", outpoint.txid, outpoint.vout),
-                E::OutputValueSumTooLarge(val) =>
-                    write!(f, "sum of output values {} satoshis exceeds MAX_MONEY", val),
+                E::NullPrevoutInNonCoinbase(index) => {
+                    write!(f, "null prevout in non-coinbase transaction at input {}", index)
+                }
+                E::CoinbaseScriptSigTooSmall(len) => {
+                    write!(f, "coinbase scriptSig too small: {} bytes (min 2)", len)
+                }
+                E::CoinbaseScriptSigTooLarge(len) => {
+                    write!(f, "coinbase scriptSig too large: {} bytes (max 100)", len)
+                }
+                E::DuplicateInput(ref outpoint) => {
+                    write!(f, "duplicate input: {:?}:{}", outpoint.txid, outpoint.vout)
+                }
+                E::OutputValueSumTooLarge(val) => {
+                    write!(f, "sum of output values {} satoshis exceeds MAX_MONEY", val)
+                }
                 E::NoOutputs => write!(f, "transaction has no outputs"),
+                E::TransactionTooHeavy(wu) => write!(
+                    f,
+                    "transaction weight {} exceeds the maximum block weight of {}",
+                    wu,
+                    super::MAX_BLOCK_WEIGHT.to_wu()
+                ),
             }
         }
     }
@@ -1355,6 +1533,7 @@ pub mod error {
     #[cfg(feature = "std")]
     #[cfg(feature = "alloc")]
     impl std::error::Error for TransactionDecoderError {
+        #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             use TransactionDecoderErrorInner as E;
 
@@ -1373,22 +1552,27 @@ pub mod error {
                 E::DuplicateInput(_) => None,
                 E::OutputValueSumTooLarge(_) => None,
                 E::NoOutputs => None,
+                E::TransactionTooHeavy(_) => None,
             }
         }
     }
 
-    /// An error consensus decoding a `TxIn`.
+    /// An error consensus decoding a [`TxIn`].
+    ///
+    /// [`TxIn`]: super::TxIn
     #[cfg(feature = "alloc")]
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct TxInDecoderError(pub(super) <super::TxInInnerDecoder as encoding::Decoder>::Error);
 
     #[cfg(feature = "alloc")]
     impl From<Infallible> for TxInDecoderError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     #[cfg(feature = "alloc")]
     impl fmt::Display for TxInDecoderError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             write_err!(f, "txin decoder error"; self.0)
         }
@@ -1397,21 +1581,26 @@ pub mod error {
     #[cfg(feature = "alloc")]
     #[cfg(feature = "std")]
     impl std::error::Error for TxInDecoderError {
+        #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
     }
 
-    /// An error consensus decoding a `TxOut`.
+    /// An error consensus decoding a [`TxOut`].
+    ///
+    /// [`TxOut`]: super::TxOut
     #[cfg(feature = "alloc")]
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct TxOutDecoderError(pub(super) <super::TxOutInnerDecoder as encoding::Decoder>::Error);
 
     #[cfg(feature = "alloc")]
     impl From<Infallible> for TxOutDecoderError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     #[cfg(feature = "alloc")]
     impl fmt::Display for TxOutDecoderError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             write_err!(f, "txout decoder error"; self.0)
         }
@@ -1419,18 +1608,21 @@ pub mod error {
 
     #[cfg(feature = "std")]
     impl std::error::Error for TxOutDecoderError {
+        #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
     }
 
-    /// Error while decoding an `OutPoint`.
+    /// An error consensus decoding an [`OutPoint`].
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct OutPointDecoderError(pub(super) encoding::UnexpectedEofError);
 
     impl From<Infallible> for OutPointDecoderError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl core::fmt::Display for OutPointDecoderError {
+        #[inline]
         fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
             write_err!(f, "out point decoder error"; self.0)
         }
@@ -1438,6 +1630,7 @@ pub mod error {
 
     #[cfg(feature = "std")]
     impl std::error::Error for OutPointDecoderError {
+        #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
     }
 
@@ -1453,7 +1646,8 @@ pub mod error {
         Vout(parse_int::ParseIntError),
         /// Error in general format.
         Format,
-        /// Size exceeds max.
+        /// String is longer than 75 characters (a 64 character txid, a colon, and a vout of at
+        /// most 10 digits).
         TooLong,
         /// Vout part is not strictly numeric without leading zeroes.
         VoutNotCanonical,
@@ -1469,12 +1663,13 @@ pub mod error {
     #[cfg(feature = "alloc")]
     #[cfg(feature = "hex")]
     impl fmt::Display for ParseOutPointError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match *self {
                 Self::Txid(ref e) => write_err!(f, "error parsing TXID"; e),
                 Self::Vout(ref e) => write_err!(f, "error parsing vout"; e),
                 Self::Format => write!(f, "OutPoint not in <txid>:<vout> format"),
-                Self::TooLong => write!(f, "vout should be at most 10 digits"),
+                Self::TooLong => write!(f, "outpoint string is longer than 75 characters"),
                 Self::VoutNotCanonical => write!(f, "no leading zeroes or + allowed in vout part"),
             }
         }
@@ -1483,6 +1678,7 @@ pub mod error {
     #[cfg(feature = "std")]
     #[cfg(feature = "hex")]
     impl std::error::Error for ParseOutPointError {
+        #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             match self {
                 Self::Txid(e) => Some(e),
@@ -1492,15 +1688,19 @@ pub mod error {
         }
     }
 
-    /// An error consensus decoding a `Version`.
+    /// An error consensus decoding a [`Version`].
+    ///
+    /// [`Version`]: super::Version
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct VersionDecoderError(pub(super) encoding::UnexpectedEofError);
 
     impl From<Infallible> for VersionDecoderError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for VersionDecoderError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             write_err!(f, "version decoder error"; self.0)
         }
@@ -1508,6 +1708,7 @@ pub mod error {
 
     #[cfg(feature = "std")]
     impl std::error::Error for VersionDecoderError {
+        #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
     }
 }
@@ -1539,7 +1740,7 @@ impl<'a> Arbitrary<'a> for Transaction {
             outputs.push(TxOut::arbitrary(u)?);
         }
 
-        let mut remaining = Amount::MAX_MONEY.to_sat();
+        let mut remaining = Amount::MAX.to_sat();
         for output in &mut outputs {
             let capped = output.amount.to_sat().min(remaining);
             output.amount = Amount::from_sat(capped).expect("capped <= MAX_MONEY");
@@ -1553,6 +1754,7 @@ impl<'a> Arbitrary<'a> for Transaction {
 #[cfg(feature = "arbitrary")]
 #[cfg(feature = "alloc")]
 impl<'a> Arbitrary<'a> for TxIn {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         Ok(Self {
             previous_output: OutPoint::arbitrary(u)?,
@@ -1566,6 +1768,7 @@ impl<'a> Arbitrary<'a> for TxIn {
 #[cfg(feature = "arbitrary")]
 #[cfg(feature = "alloc")]
 impl<'a> Arbitrary<'a> for TxOut {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         Ok(Self { amount: Amount::arbitrary(u)?, script_pubkey: ScriptPubKeyBuf::arbitrary(u)? })
     }
@@ -1573,6 +1776,7 @@ impl<'a> Arbitrary<'a> for TxOut {
 
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for OutPoint {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         Ok(Self { txid: Txid::arbitrary(u)?, vout: u32::arbitrary(u)? })
     }
@@ -1580,6 +1784,7 @@ impl<'a> Arbitrary<'a> for OutPoint {
 
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for Version {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         // Equally weight the case of normal version numbers
         let choice = u.int_in_range(0..=3)?;
@@ -1984,7 +2189,9 @@ mod tests {
             1, 0, 0, 0
         ];
 
-        let got = bincode::deserialize::<OutPoint>(&bytes).unwrap();
+        let (got, _) =
+            bincode::serde::decode_from_slice::<OutPoint, _>(&bytes, bincode::config::legacy())
+                .unwrap();
         let want = tc_out_point();
 
         assert_eq!(got, want);
@@ -1992,7 +2199,7 @@ mod tests {
 
     #[test]
     #[cfg(feature = "serde")]
-    fn out_point_serde_human_readable_rountrips() {
+    fn out_point_serde_human_readable_roundtrips() {
         let out_point = tc_out_point();
 
         let ser = serde_json::to_string(&out_point).unwrap();
@@ -2003,13 +2210,27 @@ mod tests {
 
     #[test]
     #[cfg(feature = "serde")]
-    fn out_point_serde_non_human_readable_rountrips() {
+    fn out_point_serde_non_human_readable_roundtrips() {
         let out_point = tc_out_point();
 
-        let ser = bincode::serialize(&out_point).unwrap();
-        let got = bincode::deserialize::<OutPoint>(&ser).unwrap();
+        let ser = bincode::serde::encode_to_vec(out_point, bincode::config::legacy()).unwrap();
+        let (got, _) =
+            bincode::serde::decode_from_slice::<OutPoint, _>(&ser, bincode::config::legacy())
+                .unwrap();
 
         assert_eq!(got, out_point);
+    }
+
+    #[test]
+    #[cfg(feature = "serde")]
+    fn out_point_serde_big_endian_roundtrip() {
+        let out_point = tc_out_point();
+        let config = bincode::config::legacy().with_big_endian();
+        let encoded = bincode::serde::encode_to_vec(out_point, config).unwrap();
+        let (decoded, _) =
+            bincode::serde::decode_from_slice::<OutPoint, _>(&encoded, config).unwrap();
+
+        assert_eq!(decoded, out_point);
     }
 
     #[cfg(feature = "alloc")]
@@ -2185,7 +2406,7 @@ mod tests {
         let tx = decoder.end().expect("sum of output values == MAX_MONEY should be accepted");
 
         let total: u64 = tx.outputs.iter().map(|o| o.amount.to_sat()).sum();
-        assert_eq!(total, Amount::MAX_MONEY.to_sat());
+        assert_eq!(total, Amount::MAX.to_sat());
     }
 
     #[test]
@@ -2221,8 +2442,94 @@ mod tests {
 
     #[test]
     #[cfg(feature = "alloc")]
+    #[cfg_attr(miri, ignore)]
+    fn reject_transaction_exceeding_maximum_block_weight() {
+        let script_len = 600_000usize;
+        let mut tx_bytes = Vec::new();
+
+        tx_bytes.extend_from_slice(&Version::ONE.to_u32().to_le_bytes());
+        tx_bytes.push(1); // input count
+        tx_bytes.extend_from_slice(&[0x01; 32]); // non-null prevout txid
+        tx_bytes.extend_from_slice(&0u32.to_le_bytes()); // prevout vout
+        tx_bytes.push(0); // empty script_sig
+        tx_bytes.extend_from_slice(&Sequence::MAX.to_consensus_u32().to_le_bytes());
+        tx_bytes.push(2); // output count
+
+        for _ in 0..2 {
+            tx_bytes.extend_from_slice(&0u64.to_le_bytes()); // amount
+            tx_bytes.extend_from_slice(crate::compact_size_encode(script_len).as_slice());
+            tx_bytes.resize(tx_bytes.len() + script_len, 0);
+        }
+        tx_bytes.extend_from_slice(&0u32.to_le_bytes()); // lock_time
+
+        // With no witness discount this transaction weighs more than 4,000,000 WU,
+        // so it cannot fit in a consensus-valid block.
+        let err = encoding::decode_from_slice::<Transaction>(&tx_bytes).unwrap_err();
+        assert!(matches!(
+            err,
+            encoding::DecodeError::Parse(TransactionDecoderError(
+                TransactionDecoderErrorInner::TransactionTooHeavy(_)
+            ))
+        ));
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn transaction_weight_matches_expected() {
+        // A segwit transaction with a non-empty script_sig, a non-empty script_pubkey and
+        // witness data, so that every term in `transaction_weight` contributes to the result.
+        let tx = Transaction {
+            version: Version::ONE,
+            lock_time: absolute::LockTime::ZERO,
+            inputs: vec![TxIn {
+                previous_output: OutPoint { txid: Txid::from_byte_array([1u8; 32]), vout: 0 },
+                script_sig: ScriptSigBuf::from_bytes(vec![0u8; 5]),
+                sequence: Sequence::MAX,
+                witness: Witness::from_slice(&[[0xab; 72].as_slice(), [0xcd; 33].as_slice()]),
+            }],
+            outputs: vec![TxOut {
+                amount: Amount::ONE_SAT,
+                script_pubkey: ScriptPubKeyBuf::from_bytes(vec![0u8; 7]),
+            }],
+        };
+
+        // base    = 4 (version) + 1 (input count) + (36 + 1 + 5 + 4) (input)
+        //           + 1 (output count) + (8 + 1 + 7) (output) + 4 (locktime) = 72
+        // witness = 2 (segwit marker and flag) + 108 (witness.size()) = 110
+        // weight  = 72 * 4 + 110 = 398
+        assert_eq!(transaction_weight(&tx).to_wu(), 398);
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    #[cfg_attr(miri, ignore)]
+    fn accept_transaction_at_maximum_block_weight() {
+        // A base size of 1,000,000 bytes gives a weight of exactly MAX_BLOCK_WEIGHT, which the
+        // `weight > MAX_BLOCK_WEIGHT` boundary in `end` must accept rather than reject.
+        let script_len = 999_936usize;
+        let mut tx_bytes = Vec::new();
+
+        tx_bytes.extend_from_slice(&Version::ONE.to_u32().to_le_bytes());
+        tx_bytes.push(1); // input count
+        tx_bytes.extend_from_slice(&[0x01; 32]); // non-null prevout txid
+        tx_bytes.extend_from_slice(&0u32.to_le_bytes()); // prevout vout
+        tx_bytes.push(0); // empty script_sig
+        tx_bytes.extend_from_slice(&Sequence::MAX.to_consensus_u32().to_le_bytes());
+        tx_bytes.push(1); // output count
+        tx_bytes.extend_from_slice(&0u64.to_le_bytes()); // amount
+        tx_bytes.extend_from_slice(crate::compact_size_encode(script_len).as_slice());
+        tx_bytes.resize(tx_bytes.len() + script_len, 0);
+        tx_bytes.extend_from_slice(&0u32.to_le_bytes()); // lock_time
+
+        let tx = encoding::decode_from_slice::<Transaction>(&tx_bytes).unwrap();
+        assert_eq!(transaction_weight(&tx).to_wu(), MAX_BLOCK_WEIGHT.to_wu());
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
     fn compute_ntxid_ignores_script_sig_and_witness() {
         let mut tx_in = TxIn::EMPTY_COINBASE;
+        tx_in.previous_output = OutPoint { txid: Txid::from_byte_array([0xAA; 32]), vout: 0 };
         tx_in.script_sig = ScriptSigBuf::from_bytes(vec![1, 2, 3]);
         tx_in.witness = Witness::from_slice(&[&[0xAAu8][..]]);
 
@@ -2239,6 +2546,44 @@ mod tests {
         tx.inputs[0].witness = Witness::default();
 
         assert_eq!(ntxid, Ntxid::from_byte_array(tx.compute_txid().to_byte_array()));
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn compute_ntxid_preserves_coinbase_script_sig() {
+        let mut tx_in = TxIn::EMPTY_COINBASE;
+        // BIP-0034 height 840001.
+        tx_in.script_sig = ScriptSigBuf::from_bytes(vec![0x03, 0x41, 0xd1, 0x0c]);
+
+        let first = Transaction {
+            version: Version::ONE,
+            lock_time: absolute::LockTime::ZERO,
+            inputs: vec![tx_in],
+            outputs: vec![TxOut { amount: Amount::ONE_SAT, script_pubkey: ScriptPubKeyBuf::new() }],
+        };
+
+        let mut second = first.clone();
+        // BIP-0034 height 840002.
+        second.inputs[0].script_sig = ScriptSigBuf::from_bytes(vec![0x03, 0x42, 0xd1, 0x0c]);
+
+        assert_ne!(first.compute_txid(), second.compute_txid());
+        assert_ne!(first.compute_ntxid(), second.compute_ntxid());
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn compute_ntxid_matches_coinbase_txid() {
+        let mut tx_in = TxIn::EMPTY_COINBASE;
+        tx_in.script_sig = ScriptSigBuf::from_bytes(vec![0x03, 0x41, 0xd1, 0x0c]);
+
+        let tx = Transaction {
+            version: Version::ONE,
+            lock_time: absolute::LockTime::ZERO,
+            inputs: vec![tx_in],
+            outputs: vec![TxOut { amount: Amount::ONE_SAT, script_pubkey: ScriptPubKeyBuf::new() }],
+        };
+
+        assert_eq!(tx.compute_ntxid().to_byte_array(), tx.compute_txid().to_byte_array());
     }
 
     #[test]
@@ -2454,8 +2799,37 @@ mod tests {
 
     #[test]
     #[cfg(feature = "alloc")]
+    fn compute_wtxid_commits_to_oversized_witness_elements() {
+        fn transaction_with_witness_byte(byte: u8) -> Transaction {
+            let witness = Witness::from_slice(&[vec![byte; 4_000_001]]);
+            let input = TxIn {
+                previous_output: OutPoint { txid: Txid::from_byte_array([0x42; 32]), vout: 0 },
+                script_sig: ScriptSigBuf::new(),
+                sequence: Sequence::MAX,
+                witness,
+            };
+
+            Transaction {
+                version: Version::TWO,
+                lock_time: absolute::LockTime::ZERO,
+                inputs: vec![input],
+                outputs: vec![TxOut {
+                    amount: Amount::ONE_SAT,
+                    script_pubkey: ScriptPubKeyBuf::new(),
+                }],
+            }
+        }
+
+        let first = transaction_with_witness_byte(0x11);
+        let second = transaction_with_witness_byte(0x22);
+
+        assert_ne!(first.compute_wtxid(), second.compute_wtxid());
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
     fn witnesses_encoder_empty_inputs() {
-        let mut encoder = WitnessesEncoder::new(&[]);
+        let mut encoder = WitnessesEncoder::from_inputs(&[]);
         encoding::check_encoder(&mut encoder, &[]);
     }
 
@@ -3034,7 +3408,7 @@ mod tests {
     #[test]
     #[cfg(feature = "alloc")]
     fn transaction_decoder_output_value_sum_too_large_error() {
-        let expected = Amount::MAX_MONEY.to_sat() + 1;
+        let expected = Amount::MAX.to_sat() + 1;
         let tx = Transaction {
             version: Version::ONE,
             lock_time: absolute::LockTime::ZERO,
@@ -3045,7 +3419,7 @@ mod tests {
                 witness: Witness::default(),
             }],
             outputs: vec![
-                TxOut { amount: Amount::MAX_MONEY, script_pubkey: ScriptPubKeyBuf::new() },
+                TxOut { amount: Amount::MAX, script_pubkey: ScriptPubKeyBuf::new() },
                 TxOut { amount: Amount::ONE_SAT, script_pubkey: ScriptPubKeyBuf::new() },
             ],
         };

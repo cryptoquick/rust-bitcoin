@@ -18,7 +18,6 @@ use arbitrary::{Arbitrary, Unstructured};
 use hashes::hash160;
 #[cfg(feature = "hex")]
 use hex::DisplayHex;
-#[cfg(feature = "alloc")]
 use internals::array::ArrayExt;
 use internals::array_vec::ArrayVec;
 use network::NetworkKind;
@@ -35,13 +34,10 @@ use crate::{ecdsa, taproot};
 pub use secp256k1::{constants, Parity};
 #[doc(no_inline)]
 pub use self::error::{
-    FromSecretBytesError, FromSliceError, InvalidAddressVersionError,
-    InvalidBase58PayloadLengthError, InvalidPublicKeyError, ParseKeypairError,
+    FromSecretBytesError, FromSliceError, FromWifError, InvalidAddressVersionError,
+    InvalidPublicKeyError, InvalidWifCompressionFlagError, ParseKeypairError,
     ParseXOnlyPublicKeyError, TweakXOnlyPublicKeyError, UncompressedPublicKeyError, VerifyError,
 };
-#[cfg(feature = "alloc")]
-#[doc(no_inline)]
-pub use self::error::{FromWifError, InvalidWifCompressionFlagError};
 #[cfg(feature = "hex")]
 #[doc(no_inline)]
 pub use self::error::{ParseFullPublicKeyError, ParsePublicKeyError};
@@ -61,6 +57,9 @@ mod x_only_public_key {
     /// A Bitcoin Schnorr X-only public key used for BIP-0340 signatures.
     ///
     /// This type also holds the parity of the full public key.
+    ///
+    /// This type does not implement `serde` traits, since the x-only encoding does not include
+    /// the parity. Use one of the modules in `key::x_only_serde` instead.
     #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
     pub struct XOnlyPublicKey {
         inner: secp256k1::XOnlyPublicKey,
@@ -112,7 +111,7 @@ mod keypair {
 
         /// Returns a reference to the inner [`secp256k1::Keypair`].
         #[inline]
-        pub fn as_inner(&self) -> &secp256k1::Keypair { &self.0 }
+        pub(super) fn as_inner(&self) -> &secp256k1::Keypair { &self.0 }
     }
 
     impl Drop for Keypair {
@@ -220,15 +219,10 @@ mod private_key {
 }
 
 mod tweaked_public_key {
-    #[cfg(feature = "serde")]
-    use serde::{Deserialize, Serialize};
-
     use super::{TweakedKeypair, XOnlyPublicKey};
 
     /// Tweaked BIP-0340 X-coord-only public key.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-    #[cfg_attr(feature = "serde", serde(transparent))]
     pub struct TweakedPublicKey(XOnlyPublicKey);
 
     impl TweakedPublicKey {
@@ -403,7 +397,7 @@ impl XOnlyPublicKey {
     /// Serializes the x-only public key as a byte-encoded x coordinate value (32 bytes).
     #[inline]
     pub fn serialize(&self) -> ([u8; constants::SCHNORR_PUBLIC_KEY_SIZE], Parity) {
-        (self.to_inner().serialize(), self.parity())
+        (self.to_inner().to_byte_array(), self.parity())
     }
 
     /// Converts this x-only public key to a full public key.
@@ -461,7 +455,7 @@ impl XOnlyPublicKey {
 
     /// Gets the hex representation of this type.
     #[cfg(feature = "alloc")]
-    #[deprecated(since = "TBD", note = "use `format!(\"{var:x}\")` instead")]
+    #[deprecated(since = "0.4.0", note = "use `format!(\"{var:x}\")` instead")]
     pub fn to_hex(&self) -> String { alloc::format!("{:x}", self) }
 }
 
@@ -675,11 +669,11 @@ impl LegacyPublicKey {
     #[inline]
     pub fn serialize_uncompressed(&self) -> [u8; 65] { self.to_inner().serialize_uncompressed() }
 
-    /// Returns bitcoin 160-bit hash of the public key.
+    /// Returns the Bitcoin 160-bit hash of the public key.
     #[inline]
     pub fn pubkey_hash(&self) -> PubkeyHash { PubkeyHash(hash160::Hash::hash(&self.serialize())) }
 
-    /// Returns bitcoin 160-bit hash of the public key for witness program
+    /// Returns the Bitcoin 160-bit hash of the public key for witness program
     ///
     /// # Errors
     ///
@@ -710,7 +704,7 @@ impl LegacyPublicKey {
     /// Serializes the public key to bytes.
     #[cfg(feature = "alloc")]
     #[inline]
-    #[deprecated(since = "TBD", note = "use to_vec or serialize instead")]
+    #[deprecated(since = "0.4.0", note = "use to_vec or serialize instead")]
     pub fn to_bytes(self) -> Vec<u8> { self.to_vec() }
 
     /// Serializes the public key into a `SortKey`.
@@ -774,16 +768,16 @@ impl LegacyPublicKey {
     ///
     /// # Errors
     ///
-    /// * [`FromSliceError::InvalidLength`] if the slice has an invalid number of bytes.
-    /// * [`FromSliceError::InvalidKeyPrefix`] if the key prefix is invalid.
-    /// * [`FromSliceError::InvalidPublicKey`] if the provided bytes do not form a valid public key.
+    /// * [`FromSliceError::Length`] if the slice has an invalid number of bytes.
+    /// * [`FromSliceError::KeyPrefix`] if the key prefix is invalid.
+    /// * [`FromSliceError::PublicKey`] if the provided bytes do not form a valid public key.
     #[inline]
     pub fn from_slice(data: &[u8]) -> Result<Self, FromSliceError> {
         let compressed = match data.len() {
             33 => true,
             65 => false,
             len => {
-                return Err(FromSliceError::InvalidLength(len));
+                return Err(FromSliceError::Length(len));
             }
         };
 
@@ -792,11 +786,12 @@ impl LegacyPublicKey {
             (true, 0x02) => (),
             (true, 0x03) => (),
             (false, 0x04) => (),
-            (_, byte) => return Err(FromSliceError::InvalidKeyPrefix(byte)),
+            (_, byte) => return Err(FromSliceError::KeyPrefix(byte)),
         }
 
         let secp_key = secp256k1::PublicKey::from_slice(data)
-            .map_err(|_| FromSliceError::InvalidPublicKey(InvalidPublicKeyError))?;
+            .map_err(|_| InvalidPublicKeyError)
+            .map_err(FromSliceError::PublicKey)?;
         Ok(match compressed {
             true => Self::from_secp(secp_key),
             false => Self::from_secp_uncompressed(secp_key),
@@ -833,27 +828,21 @@ impl FromStr for LegacyPublicKey {
     type Err = ParsePublicKeyError;
     #[inline]
     fn from_str(s: &str) -> Result<Self, ParsePublicKeyError> {
-        match s.len() {
-            66 => {
-                let bytes = hex::decode_to_array::<33>(s).map_err(|e| match e {
-                    DecodeFixedLengthBytesError::InvalidChar(e) =>
-                        ParsePublicKeyError::InvalidChar(e),
-                    DecodeFixedLengthBytesError::InvalidLength(_) =>
-                        unreachable!("length checked already"),
-                })?;
-                Self::from_slice(&bytes).map_err(ParsePublicKeyError::Encoding)
+        fn try_decode<const N: usize>(s: &str) -> Result<LegacyPublicKey, ParsePublicKeyError> {
+            match hex::decode_to_array::<N>(s) {
+                Ok(bytes) =>
+                    LegacyPublicKey::from_slice(&bytes).map_err(ParsePublicKeyError::Encoding),
+                Err(DecodeFixedLengthBytesError::InvalidChar(e)) =>
+                    Err(ParsePublicKeyError::InvalidChar(e)),
+                Err(DecodeFixedLengthBytesError::InvalidLength(_)) =>
+                    Err(ParsePublicKeyError::InvalidHexLength(s.len())),
             }
-            130 => {
-                let bytes = hex::decode_to_array::<65>(s).map_err(|e| match e {
-                    DecodeFixedLengthBytesError::InvalidChar(e) =>
-                        ParsePublicKeyError::InvalidChar(e),
-                    DecodeFixedLengthBytesError::InvalidLength(_) =>
-                        unreachable!("length checked already"),
-                })?;
-                Self::from_slice(&bytes).map_err(ParsePublicKeyError::Encoding)
-            }
-            len => Err(ParsePublicKeyError::InvalidHexLength(len)),
         }
+        try_decode::<33>(s).or_else(|e| match e {
+            ParsePublicKeyError::InvalidChar(e) => Err(ParsePublicKeyError::InvalidChar(e)),
+            ParsePublicKeyError::Encoding(e) => Err(ParsePublicKeyError::Encoding(e)),
+            ParsePublicKeyError::InvalidHexLength(_) => try_decode::<65>(s),
+        })
     }
 }
 
@@ -921,11 +910,11 @@ impl From<&FullPublicKey> for WPubkeyHash {
 }
 
 impl FullPublicKey {
-    /// Returns bitcoin 160-bit hash of the public key.
+    /// Returns the Bitcoin 160-bit hash of the public key.
     #[inline]
     pub fn pubkey_hash(&self) -> PubkeyHash { PubkeyHash(hash160::Hash::hash(&self.to_bytes())) }
 
-    /// Returns bitcoin 160-bit hash of the public key for witness program.
+    /// Returns the Bitcoin 160-bit hash of the public key for witness program.
     #[inline]
     pub fn wpubkey_hash(&self) -> WPubkeyHash {
         WPubkeyHash::from_byte_array(hash160::Hash::hash(&self.to_bytes()).to_byte_array())
@@ -1103,7 +1092,8 @@ impl PrivateKey {
     pub fn from_secret_bytes(data: &[u8; 32]) -> Result<Self, FromSecretBytesError> {
         secp256k1::SecretKey::from_secret_bytes(*data)
             .map(Self::from_secp)
-            .map_err(|_| FromSecretBytesError(FromSecretBytesErrorInner::InvalidSecretKey))
+            .map_err(|_| FromSecretBytesErrorInner::InvalidSecretKey)
+            .map_err(FromSecretBytesError)
     }
 
     /// Deserializes a private key from a slice.
@@ -1139,7 +1129,7 @@ impl PrivateKey {
     /// ECDSA signs a [`Message`] with this private key.
     ///
     /// This functions grinds the nonce to produce a signature less than 71 bytes and compatible
-    /// with the low r signature implementation of bitcoin core.
+    /// with the low r signature implementation of Bitcoin Core.
     ///
     /// See [`secp256k1::ecdsa::sign_low_r`] for details.
     ///
@@ -1176,18 +1166,20 @@ impl WifKey {
     ///
     /// Errors if `fmt` cannot be written to.
     #[rustfmt::skip]
-    #[cfg(feature = "alloc")]
     #[inline]
+    #[allow(clippy::missing_panics_doc)] // base58 encode is always valid for known-length encoding.
     pub fn fmt_wif(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
         let mut ret = [0; 34];
         ret[0] = if self.network_kind.is_mainnet() { 128 } else { 239 };
 
-        ret[1..33].copy_from_slice(&self.private_key.as_inner()[..]);
+        ret[1..33].copy_from_slice(&self.private_key.to_secret_bytes()[..]);
         let privkey = if self.private_key.compressed() {
             ret[33] = 1;
-            base58::Base58CkString::encode_unbounded(&ret[..])
+            base58::Base58CkString::encode(&ret[..])
+                .expect("payload has fixed 34 byte length")
         } else {
-            base58::Base58CkString::encode_unbounded(&ret[..33])
+            base58::Base58CkString::encode(&ret[..33])
+                .expect("payload has fixed 33 byte length")
         };
         fmt.write_str(privkey.as_str())
     }
@@ -1207,49 +1199,41 @@ impl WifKey {
     ///
     /// # Errors
     ///
-    /// * [`FromWifError::Base58`] if the string is not a valid base58 encoded string.
-    /// * [`FromWifError::InvalidBase58PayloadLength`] if the decoded base58 data is not 33 or 34
-    ///   bytes long.
-    /// * [`FromWifError::InvalidWifCompressionFlag`] if the compression flag is not 1 for a 34 byte
-    ///   data string.
-    /// * [`FromWifError::InvalidAddressVersion`] if the network version byte is not main or testnet.
+    /// * [`FromWifError::Base58`] if the string is not a valid base58 encoded string or the
+    ///   decoded base58 data is not 33 or 34 bytes long.
+    /// * [`FromWifError::InvalidWifCompressionFlag`] if the compression flag is not 1 for a 34
+    ///   byte data string.
+    /// * [`FromWifError::InvalidAddressVersion`] if the network version byte is not main or
+    ///   testnet.
     /// * [`FromWifError::FromSecretBytes`] if the decoded bytes do not parse as a [`PrivateKey`].
-    #[cfg(feature = "alloc")]
     pub fn from_wif(wif: &str) -> Result<Self, FromWifError> {
-        let data = base58::decode_check(wif).map_err(FromWifError::Base58)?;
+        let (compressed, data) =
+            base58::decode_check_to_array::<33>(wif).map(|data| (false, data)).or_else(|_| {
+                let data =
+                    base58::decode_check_to_array::<34>(wif).map_err(FromWifError::Base58)?;
+                let (compressed_flag, data) = data.split_last::<33>();
+                if *compressed_flag != 1 {
+                    return Err(InvalidWifCompressionFlagError { invalid: *compressed_flag })
+                        .map_err(FromWifError::InvalidWifCompressionFlag);
+                }
 
-        let (compressed, data) = if let Ok(data) = <&[u8; 33]>::try_from(&*data) {
-            (false, data)
-        } else if let Ok(data) = <&[u8; 34]>::try_from(&*data) {
-            let (compressed_flag, data) = data.split_last::<33>();
-            if *compressed_flag != 1 {
-                return Err(FromWifError::InvalidWifCompressionFlag(
-                    InvalidWifCompressionFlagError { invalid: *compressed_flag },
-                ));
-            }
-            (true, data)
-        } else {
-            return Err(FromWifError::InvalidBase58PayloadLength(
-                InvalidBase58PayloadLengthError { length: data.len() },
-            ));
-        };
+                Ok((true, *data))
+            })?;
 
         let (network, key) = data.split_first();
         let network = match *network {
             128 => NetworkKind::Main,
             239 => NetworkKind::Test,
             invalid => {
-                return Err(FromWifError::InvalidAddressVersion(InvalidAddressVersionError {
-                    invalid,
-                }));
+                return Err(InvalidAddressVersionError { invalid })
+                    .map_err(FromWifError::InvalidAddressVersion);
             }
         };
 
-        let sec_key = secp256k1::SecretKey::from_secret_bytes(*key).map_err(|_| {
-            FromWifError::FromSecretBytes(FromSecretBytesError(
-                FromSecretBytesErrorInner::InvalidSecretKey,
-            ))
-        })?;
+        let sec_key = secp256k1::SecretKey::from_secret_bytes(*key)
+            .map_err(|_| FromSecretBytesErrorInner::InvalidSecretKey)
+            .map_err(FromSecretBytesError)
+            .map_err(FromWifError::FromSecretBytes)?;
         let priv_key = match compressed {
             true => PrivateKey::from_secp(sec_key),
             false => PrivateKey::from_secp_uncompressed(sec_key),
@@ -1260,7 +1244,6 @@ impl WifKey {
 
 // [`WifKey`] intentionally has a `FromStr` without a reciprocal `Display`.
 // Parsing from a WIF string should be convenient, printing secret data should not.
-#[cfg(feature = "alloc")]
 impl FromStr for WifKey {
     type Err = FromWifError;
     #[inline]
@@ -1316,26 +1299,215 @@ impl<'de> serde::Deserialize<'de> for WifKey {
     }
 }
 
-// XOnlyPublicKey should serialize/deserialize identically to the inner type.
 #[cfg(feature = "serde")]
-impl serde::Serialize for XOnlyPublicKey {
-    #[inline]
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        <secp256k1::XOnlyPublicKey as serde::Serialize>::serialize(&self.to_inner(), serializer)
-    }
-}
+pub mod x_only_serde {
+    //! Serde serialization and deserialization support for x-only public keys.
+    //!
+    //! An [`XOnlyPublicKey`] holds the parity of its full public key, but the standard 32-byte
+    //! x-only encoding cannot represent it. Since there is not a default way to serialize an x-only
+    //! public key that also round-trips, [`XOnlyPublicKey`] does not implement `Serialize` or
+    //! `Deserialize` and it's up to the user to decide whether the parity should be retained.
+    //!
+    //! The provided modules can be used as follows:
+    //!
+    //! ```
+    //! # #[cfg(feature = "alloc")]
+    //! # #[cfg(feature = "hex")] {
+    //! use bitcoin_crypto::key::XOnlyPublicKey;
+    //! use serde::{Deserialize, Serialize};
+    //!
+    //! #[derive(Serialize, Deserialize)]
+    //! pub struct Foo {
+    //!     #[serde(with = "bitcoin_crypto::key::x_only_serde::with_parity")]
+    //!     pub key: XOnlyPublicKey,
+    //!     #[serde(with = "bitcoin_crypto::key::x_only_serde::without_parity::opt")]
+    //!     pub maybe_key: Option<XOnlyPublicKey>,
+    //!     #[serde(with = "bitcoin_crypto::key::x_only_serde::with_parity::vec")]
+    //!     pub keys: Vec<XOnlyPublicKey>,
+    //! }
+    //! # }
+    //! ```
+    //!
+    //! [`XOnlyPublicKey`]: super::XOnlyPublicKey
 
-#[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for XOnlyPublicKey {
-    #[inline]
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        Ok(Self::from_secp(secp256k1::XOnlyPublicKey::deserialize(deserializer)?, Parity::Even))
+    #![allow(clippy::missing_errors_doc)] // Errors are on serde fn impls
+
+    #[cfg(feature = "hex")]
+    pub mod with_parity {
+        //! Serialize and deserialize [`XOnlyPublicKey`] including its parity.
+        //!
+        //! The key is encoded identically to a [`FullPublicKey`], so this format round-trips.
+        //!
+        //! Use with `#[serde(with = "bitcoin_crypto::key::x_only_serde::with_parity")]`.
+
+        use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+        use crate::key::{FullPublicKey, XOnlyPublicKey};
+
+        /// Serializes `key` as a [`FullPublicKey`] using its parity.
+        #[inline]
+        pub fn serialize<S: Serializer>(key: &XOnlyPublicKey, s: S) -> Result<S::Ok, S::Error> {
+            key.to_public_key().serialize(s)
+        }
+
+        /// Deserializes a [`FullPublicKey`] into an [`XOnlyPublicKey`] retaining its parity.
+        #[inline]
+        pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<XOnlyPublicKey, D::Error> {
+            FullPublicKey::deserialize(d).map(XOnlyPublicKey::from)
+        }
+
+        pub mod opt {
+            //! Serialize and deserialize [`Option<XOnlyPublicKey>`] including its parity.
+            //!
+            //! Use with `#[serde(with = "bitcoin_crypto::key::x_only_serde::with_parity::opt")]`.
+
+            use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+            use crate::key::{FullPublicKey, XOnlyPublicKey};
+
+            /// Serializes `key` as an optional [`FullPublicKey`] using its parity.
+            #[inline]
+            #[allow(clippy::ref_option)] // API forced by serde.
+            pub fn serialize<S: Serializer>(
+                key: &Option<XOnlyPublicKey>,
+                s: S,
+            ) -> Result<S::Ok, S::Error> {
+                key.map(XOnlyPublicKey::to_public_key).serialize(s)
+            }
+
+            /// Deserializes an optional [`FullPublicKey`] into an [`XOnlyPublicKey`] retaining its
+            /// parity.
+            #[inline]
+            pub fn deserialize<'d, D: Deserializer<'d>>(
+                d: D,
+            ) -> Result<Option<XOnlyPublicKey>, D::Error> {
+                Option::<FullPublicKey>::deserialize(d).map(|key| key.map(XOnlyPublicKey::from))
+            }
+        }
+
+        #[cfg(feature = "alloc")]
+        pub mod vec {
+            //! Serialize and deserialize [`Vec<XOnlyPublicKey>`] including their parity.
+            //!
+            //! Use with `#[serde(with = "bitcoin_crypto::key::x_only_serde::with_parity::vec")]`.
+
+            use alloc::vec::Vec;
+
+            use serde::{Deserialize, Deserializer, Serializer};
+
+            use crate::key::{FullPublicKey, XOnlyPublicKey};
+
+            /// Serializes each key in `keys` as a [`FullPublicKey`] using its parity.
+            #[inline]
+            pub fn serialize<S: Serializer>(
+                keys: &[XOnlyPublicKey],
+                s: S,
+            ) -> Result<S::Ok, S::Error> {
+                s.collect_seq(keys.iter().map(|key| key.to_public_key()))
+            }
+
+            /// Deserializes a sequence of [`FullPublicKey`]s into [`XOnlyPublicKey`]s retaining
+            /// their parity.
+            #[inline]
+            pub fn deserialize<'d, D: Deserializer<'d>>(
+                d: D,
+            ) -> Result<Vec<XOnlyPublicKey>, D::Error> {
+                let keys = Vec::<FullPublicKey>::deserialize(d)?;
+                Ok(keys.into_iter().map(XOnlyPublicKey::from).collect())
+            }
+        }
+    }
+
+    pub mod without_parity {
+        //! Serialize and deserialize [`XOnlyPublicKey`] without its parity.
+        //!
+        //! The key is encoded identically to a [`secp256k1::XOnlyPublicKey`]. This format does not
+        //! round-trip for keys with odd parity; deserialized keys always have even parity.
+        //!
+        //! Use with `#[serde(with = "bitcoin_crypto::key::x_only_serde::without_parity")]`.
+
+        use secp256k1::Parity;
+        use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+        use crate::key::XOnlyPublicKey;
+
+        /// Serializes the x-coordinate of `key`, discarding its parity.
+        #[inline]
+        pub fn serialize<S: Serializer>(key: &XOnlyPublicKey, s: S) -> Result<S::Ok, S::Error> {
+            <secp256k1::XOnlyPublicKey as Serialize>::serialize(&key.to_inner(), s)
+        }
+
+        /// Deserializes an x-coordinate into an [`XOnlyPublicKey`] with even parity.
+        #[inline]
+        pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<XOnlyPublicKey, D::Error> {
+            secp256k1::XOnlyPublicKey::deserialize(d)
+                .map(|key| XOnlyPublicKey::from_secp(key, Parity::Even))
+        }
+
+        pub mod opt {
+            //! Serialize and deserialize [`Option<XOnlyPublicKey>`] without its parity.
+            //!
+            //! Use with `#[serde(with = "bitcoin_crypto::key::x_only_serde::without_parity::opt")]`.
+
+            use secp256k1::Parity;
+            use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+            use crate::key::XOnlyPublicKey;
+
+            /// Serializes the x-coordinate of an optional `key`, discarding its parity.
+            #[inline]
+            #[allow(clippy::ref_option)] // API forced by serde.
+            pub fn serialize<S: Serializer>(
+                key: &Option<XOnlyPublicKey>,
+                s: S,
+            ) -> Result<S::Ok, S::Error> {
+                key.map(XOnlyPublicKey::to_inner).serialize(s)
+            }
+
+            /// Deserializes an optional x-coordinate into an [`XOnlyPublicKey`] with even parity.
+            #[inline]
+            pub fn deserialize<'d, D: Deserializer<'d>>(
+                d: D,
+            ) -> Result<Option<XOnlyPublicKey>, D::Error> {
+                Option::<secp256k1::XOnlyPublicKey>::deserialize(d)
+                    .map(|key| key.map(|key| XOnlyPublicKey::from_secp(key, Parity::Even)))
+            }
+        }
+
+        #[cfg(feature = "alloc")]
+        pub mod vec {
+            //! Serialize and deserialize [`Vec<XOnlyPublicKey>`] without their parity.
+            //!
+            //! Use with `#[serde(with = "bitcoin_crypto::key::x_only_serde::without_parity::vec")]`.
+
+            use alloc::vec::Vec;
+
+            use secp256k1::Parity;
+            use serde::{Deserialize, Deserializer, Serializer};
+
+            use crate::key::XOnlyPublicKey;
+
+            /// Serializes the x-coordinate of each key in `keys`, discarding their parity.
+            #[inline]
+            pub fn serialize<S: Serializer>(
+                keys: &[XOnlyPublicKey],
+                s: S,
+            ) -> Result<S::Ok, S::Error> {
+                s.collect_seq(keys.iter().map(|key| key.to_inner()))
+            }
+
+            /// Deserializes a sequence of x-coordinates into [`XOnlyPublicKey`]s with even parity.
+            #[inline]
+            pub fn deserialize<'d, D: Deserializer<'d>>(
+                d: D,
+            ) -> Result<Vec<XOnlyPublicKey>, D::Error> {
+                let keys = Vec::<secp256k1::XOnlyPublicKey>::deserialize(d)?;
+                Ok(keys
+                    .into_iter()
+                    .map(|key| XOnlyPublicKey::from_secp(key, Parity::Even))
+                    .collect())
+            }
+        }
     }
 }
 
@@ -1509,7 +1681,7 @@ impl TweakedPublicKey {
 
     /// Gets the hex representation of this type.
     #[cfg(feature = "alloc")]
-    #[deprecated(since = "TBD", note = "use `format!(\"{var:x}\")` instead")]
+    #[deprecated(since = "0.4.0", note = "use `format!(\"{var:x}\")` instead")]
     pub fn to_hex(&self) -> String { alloc::format!("{:x}", self) }
 }
 
@@ -1527,12 +1699,6 @@ impl fmt::Display for TweakedPublicKey {
 pub type UntweakedKeypair = Keypair;
 
 impl TweakedKeypair {
-    /// Returns the underlying key pair.
-    #[inline]
-    #[doc(hidden)]
-    #[deprecated(since = "0.32.6", note = "use into_keypair() instead")]
-    pub fn to_inner(self) -> Keypair { self.into_keypair() }
-
     /// Returns the [`TweakedPublicKey`] and its [`Parity`] for this [`TweakedKeypair`].
     #[inline]
     pub fn public_parts(&self) -> (TweakedPublicKey, Parity) {
@@ -1582,7 +1748,7 @@ impl fmt::Debug for SerializedXOnlyPublicKey {
     }
 }
 
-/// Error types for bitcoin keys.
+/// Error types for Bitcoin keys.
 pub mod error {
     use core::convert::Infallible;
     use core::fmt;
@@ -1594,11 +1760,11 @@ pub mod error {
     #[non_exhaustive]
     pub enum FromSliceError {
         /// Invalid key prefix error.
-        InvalidKeyPrefix(u8),
+        KeyPrefix(u8),
         /// Invalid pubkey bytes error.
-        InvalidPublicKey(InvalidPublicKeyError),
+        PublicKey(InvalidPublicKeyError),
         /// Invalid Length of the slice.
-        InvalidLength(usize),
+        Length(usize),
     }
 
     impl From<Infallible> for FromSliceError {
@@ -1610,10 +1776,11 @@ pub mod error {
         #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
-                Self::InvalidPublicKey(ref e) => write_err!(f, "invalid pubkey error"; e),
-                Self::InvalidKeyPrefix(b) => write!(f, "key prefix invalid: {}", b),
-                Self::InvalidLength(got) =>
-                    write!(f, "slice length should be 33 or 65 bytes, got: {}", got),
+                Self::PublicKey(ref e) => write_err!(f, "invalid pubkey error"; e),
+                Self::KeyPrefix(b) => write!(f, "key prefix invalid: {}", b),
+                Self::Length(got) => {
+                    write!(f, "slice length should be 33 or 65 bytes, got: {}", got)
+                }
             }
         }
     }
@@ -1623,8 +1790,8 @@ pub mod error {
         #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             match self {
-                Self::InvalidPublicKey(ref e) => Some(e),
-                Self::InvalidKeyPrefix(_) | Self::InvalidLength(_) => None,
+                Self::PublicKey(ref e) => Some(e),
+                Self::KeyPrefix(_) | Self::Length(_) => None,
             }
         }
     }
@@ -1632,12 +1799,9 @@ pub mod error {
     /// Error generated from WIF key format.
     #[derive(Debug, Clone, PartialEq, Eq)]
     #[non_exhaustive]
-    #[cfg(feature = "alloc")]
     pub enum FromWifError {
         /// A base58 decoding error.
-        Base58(base58::Error),
-        /// Base58 decoded data was an invalid length.
-        InvalidBase58PayloadLength(InvalidBase58PayloadLengthError),
+        Base58(base58::DecodeCheckArrayError),
         /// Base58 decoded data contained an invalid address version byte.
         InvalidAddressVersion(InvalidAddressVersionError),
         /// Error when decoding the decoded key bytes to a [`PrivateKey`].
@@ -1648,37 +1812,33 @@ pub mod error {
         InvalidWifCompressionFlag(InvalidWifCompressionFlagError),
     }
 
-    #[cfg(feature = "alloc")]
     impl From<Infallible> for FromWifError {
         #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
-    #[cfg(feature = "alloc")]
     impl fmt::Display for FromWifError {
         #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
                 Self::Base58(ref e) => write_err!(f, "invalid base58"; e),
-                Self::InvalidBase58PayloadLength(ref e) =>
-                    write_err!(f, "decoded base58 data was an invalid length"; e),
-                Self::InvalidAddressVersion(ref e) =>
-                    write_err!(f, "decoded base58 data contained an invalid address version byte"; e),
+                Self::InvalidAddressVersion(ref e) => {
+                    write_err!(f, "decoded base58 data contained an invalid address version byte"; e)
+                }
                 Self::FromSecretBytes(ref e) => write_err!(f, "private key validation failed"; e),
-                Self::InvalidWifCompressionFlag(ref e) =>
-                    write_err!(f, "invalid WIF compression flag"; e),
+                Self::InvalidWifCompressionFlag(ref e) => {
+                    write_err!(f, "invalid WIF compression flag"; e)
+                }
             }
         }
     }
 
     #[cfg(feature = "std")]
-    #[cfg(feature = "alloc")]
     impl std::error::Error for FromWifError {
         #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             match self {
                 Self::Base58(ref e) => Some(e),
-                Self::InvalidBase58PayloadLength(ref e) => Some(e),
                 Self::InvalidAddressVersion(ref e) => Some(e),
                 Self::FromSecretBytes(ref e) => Some(e),
                 Self::InvalidWifCompressionFlag(ref e) => Some(e),
@@ -1735,8 +1895,9 @@ pub mod error {
             match self {
                 Self::Encoding(ref e) => write_err!(f, "string error"; e),
                 Self::InvalidChar(ref e) => write_err!(f, "hex decoding"; e),
-                Self::InvalidHexLength(got) =>
-                    write!(f, "pubkey string should be 66 or 130 digits long, got: {}", got),
+                Self::InvalidHexLength(got) => {
+                    write!(f, "pubkey string should be 66 or 130 digits long, got: {}", got)
+                }
             }
         }
     }
@@ -1820,44 +1981,6 @@ pub mod error {
         }
     }
 
-    /// Decoded base58 data was an invalid length.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct InvalidBase58PayloadLengthError {
-        /// The base58 payload length we got after decoding WIF string.
-        pub(crate) length: usize,
-    }
-
-    impl InvalidBase58PayloadLengthError {
-        /// Returns the invalid payload length.
-        #[inline]
-        pub fn invalid_base58_payload_length(&self) -> usize { self.length }
-    }
-
-    impl From<Infallible> for InvalidBase58PayloadLengthError {
-        #[inline]
-        fn from(never: Infallible) -> Self { match never {} }
-    }
-
-    impl fmt::Display for InvalidBase58PayloadLengthError {
-        #[inline]
-        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            write!(
-                f,
-                "decoded base58 data was an invalid length: {} (expected 33 or 34)",
-                self.length
-            )
-        }
-    }
-
-    #[cfg(feature = "std")]
-    impl std::error::Error for InvalidBase58PayloadLengthError {
-        #[inline]
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            let Self { length: _ } = self;
-            None
-        }
-    }
-
     /// Invalid address version in decoded base58 data.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct InvalidAddressVersionError {
@@ -1894,26 +2017,22 @@ pub mod error {
 
     /// Invalid compression flag for a WIF key
     #[derive(Debug, Clone, PartialEq, Eq)]
-    #[cfg(feature = "alloc")]
     pub struct InvalidWifCompressionFlagError {
         /// The invalid compression flag.
         pub(crate) invalid: u8,
     }
 
-    #[cfg(feature = "alloc")]
     impl InvalidWifCompressionFlagError {
         /// Returns the invalid compression flag.
         #[inline]
         pub fn invalid_compression_flag(&self) -> u8 { self.invalid }
     }
 
-    #[cfg(feature = "alloc")]
     impl From<Infallible> for InvalidWifCompressionFlagError {
         #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
-    #[cfg(feature = "alloc")]
     impl fmt::Display for InvalidWifCompressionFlagError {
         #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -1921,7 +2040,6 @@ pub mod error {
         }
     }
 
-    #[cfg(feature = "alloc")]
     #[cfg(feature = "std")]
     impl std::error::Error for InvalidWifCompressionFlagError {
         #[inline]
@@ -2368,7 +2486,7 @@ mod tests {
         assert!(res.is_err());
         assert_eq!(
             res.unwrap_err(),
-            ParsePublicKeyError::Encoding(FromSliceError::InvalidPublicKey(InvalidPublicKeyError))
+            ParsePublicKeyError::Encoding(FromSliceError::PublicKey(InvalidPublicKeyError))
         );
 
         let s = "032e58afe51f9ed8ad3cc7897f634d881fdbe49a81564629ded8156bebd2ffd169";
@@ -2377,17 +2495,14 @@ mod tests {
         assert!(res.is_err());
         assert_eq!(
             res.unwrap_err(),
-            ParsePublicKeyError::Encoding(FromSliceError::InvalidPublicKey(InvalidPublicKeyError))
+            ParsePublicKeyError::Encoding(FromSliceError::PublicKey(InvalidPublicKeyError))
         );
 
         let s = "062e58afe51f9ed8ad3cc7897f634d881fdbe49a81564629ded8156bebd2ffd1af191923a2964c177f5b5923ae500fca49e99492d534aa3759d6b25a8bc971b133";
         assert_eq!(s.len(), 130);
         let res = s.parse::<LegacyPublicKey>();
         assert!(res.is_err());
-        assert_eq!(
-            res.unwrap_err(),
-            ParsePublicKeyError::Encoding(FromSliceError::InvalidKeyPrefix(6))
-        );
+        assert_eq!(res.unwrap_err(), ParsePublicKeyError::Encoding(FromSliceError::KeyPrefix(6)));
 
         let s = "042e58afe51f9ed8ad3cc7897f634d881fdbe49a81564629ded8156bebd2ffd1af191923a2964c177f5b5923ae500fca49e99492d534aa3759d6b25a8bc971b13g";
         assert_eq!(s.len(), 130);
@@ -2475,7 +2590,7 @@ mod tests {
     fn keypair_secp_roundtrip() {
         let bitcoin_key = Keypair::generate();
         let secp_key =
-            secp256k1::Keypair::from_seckey_byte_array(bitcoin_key.to_secret_bytes()).unwrap();
+            secp256k1::Keypair::from_secret_bytes(bitcoin_key.to_secret_bytes()).unwrap();
         assert_eq!(Keypair::from_secp(secp_key), bitcoin_key);
     }
 

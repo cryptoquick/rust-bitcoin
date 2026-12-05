@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! Implements `Weight` and associated features.
+//! Implements [`Weight`] and associated features.
 
 use core::num::NonZeroU64;
 use core::{fmt, ops};
@@ -42,12 +42,16 @@ pub use encapsulate::Weight;
 impl Weight {
     /// Zero weight units (wu).
     ///
-    /// Equivalent to [`MIN`](Self::MIN), may better express intent in some contexts.
+    /// Equivalent to [`MIN`], may better express intent in some contexts.
+    ///
+    /// [`MIN`]: Self::MIN
     pub const ZERO: Self = Self::from_wu(0);
 
     /// Minimum possible value (0 wu).
     ///
-    /// Equivalent to [`ZERO`](Self::ZERO), may better express intent in some contexts.
+    /// Equivalent to [`ZERO`], may better express intent in some contexts.
+    ///
+    /// [`ZERO`]: Self::ZERO
     pub const MIN: Self = Self::from_wu(u64::MIN);
 
     /// Maximum possible value.
@@ -65,21 +69,15 @@ impl Weight {
     /// Constructs a new [`Weight`] from kilo weight units returning [`None`] if an overflow occurred.
     #[inline]
     pub const fn from_kwu(wu: u64) -> Option<Self> {
-        // No `map()` in const context.
-        match wu.checked_mul(1000) {
-            Some(wu) => Some(Self::from_wu(wu)),
-            None => None,
-        }
+        let Some(wu) = wu.checked_mul(1000) else { return None };
+        Some(Self::from_wu(wu))
     }
 
     /// Constructs a new [`Weight`] from virtual bytes, returning [`None`] if an overflow occurred.
     #[inline]
     pub const fn from_vb(vb: u64) -> Option<Self> {
-        // No `map()` in const context.
-        match vb.checked_mul(Self::WITNESS_SCALE_FACTOR) {
-            Some(wu) => Some(Self::from_wu(wu)),
-            None => None,
-        }
+        let Some(wu) = vb.checked_mul(Self::WITNESS_SCALE_FACTOR) else { return None };
+        Some(Self::from_wu(wu))
     }
 
     /// Constructs a new [`Weight`] from virtual bytes without an overflow check.
@@ -88,7 +86,7 @@ impl Weight {
         Self::from_wu(vb * Self::WITNESS_SCALE_FACTOR)
     }
 
-    /// Constructs a new `Weight` from a prefixed hex string.
+    /// Constructs a new [`Weight`] from a prefixed hex string.
     ///
     /// The hex string once parsed is assumed to represent weight units.
     ///
@@ -102,7 +100,7 @@ impl Weight {
         Ok(Self::from_wu(weight))
     }
 
-    /// Constructs a new `Weight` from an unprefixed hex string.
+    /// Constructs a new [`Weight`] from an unprefixed hex string.
     ///
     /// The hex string once parsed is assumed to represent weight units.
     ///
@@ -126,11 +124,11 @@ impl Weight {
 
     /// Converts to vB rounding down.
     #[inline]
-    pub const fn to_vbytes_floor(self) -> u64 { self.to_wu() / Self::WITNESS_SCALE_FACTOR }
+    pub const fn to_vb_floor(self) -> u64 { self.to_wu() / Self::WITNESS_SCALE_FACTOR }
 
     /// Converts to vB rounding up.
     #[inline]
-    pub const fn to_vbytes_ceil(self) -> u64 { self.to_wu().div_ceil(Self::WITNESS_SCALE_FACTOR) }
+    pub const fn to_vb_ceil(self) -> u64 { self.to_wu().div_ceil(Self::WITNESS_SCALE_FACTOR) }
 
     /// Checked addition.
     ///
@@ -138,11 +136,8 @@ impl Weight {
     #[inline]
     #[must_use]
     pub const fn checked_add(self, rhs: Self) -> Option<Self> {
-        // No `map()` in const context.
-        match self.to_wu().checked_add(rhs.to_wu()) {
-            Some(wu) => Some(Self::from_wu(wu)),
-            None => None,
-        }
+        let Some(wu) = self.to_wu().checked_add(rhs.to_wu()) else { return None };
+        Some(Self::from_wu(wu))
     }
 
     /// Checked subtraction.
@@ -151,11 +146,8 @@ impl Weight {
     #[inline]
     #[must_use]
     pub const fn checked_sub(self, rhs: Self) -> Option<Self> {
-        // No `map()` in const context.
-        match self.to_wu().checked_sub(rhs.to_wu()) {
-            Some(wu) => Some(Self::from_wu(wu)),
-            None => None,
-        }
+        let Some(wu) = self.to_wu().checked_sub(rhs.to_wu()) else { return None };
+        Some(Self::from_wu(wu))
     }
 
     /// Checked multiplication.
@@ -164,11 +156,8 @@ impl Weight {
     #[inline]
     #[must_use]
     pub const fn checked_mul(self, rhs: u64) -> Option<Self> {
-        // No `map()` in const context.
-        match self.to_wu().checked_mul(rhs) {
-            Some(wu) => Some(Self::from_wu(wu)),
-            None => None,
-        }
+        let Some(wu) = self.to_wu().checked_mul(rhs) else { return None };
+        Some(Self::from_wu(wu))
     }
 
     /// Checked division.
@@ -177,11 +166,35 @@ impl Weight {
     #[inline]
     #[must_use]
     pub const fn checked_div(self, rhs: u64) -> Option<Self> {
-        // No `map()` in const context.
-        match self.to_wu().checked_div(rhs) {
-            Some(wu) => Some(Self::from_wu(wu)),
-            None => None,
-        }
+        let Some(wu) = self.to_wu().checked_div(rhs) else { return None };
+        Some(Self::from_wu(wu))
+    }
+
+    /// Saturating addition.
+    ///
+    /// Computes `self + rhs`, saturating at [`Weight::MAX`] instead of overflowing.
+    #[inline]
+    #[must_use]
+    pub const fn saturating_add(self, rhs: Self) -> Self {
+        Self::from_wu(self.to_wu().saturating_add(rhs.to_wu()))
+    }
+
+    /// Saturating subtraction.
+    ///
+    /// Computes `self - rhs`, saturating at [`Weight::MIN`] instead of overflowing.
+    #[inline]
+    #[must_use]
+    pub const fn saturating_sub(self, rhs: Self) -> Self {
+        Self::from_wu(self.to_wu().saturating_sub(rhs.to_wu()))
+    }
+
+    /// Saturating multiplication.
+    ///
+    /// Computes `self * rhs`, saturating at [`Weight::MAX`] instead of overflowing.
+    #[inline]
+    #[must_use]
+    pub const fn saturating_mul(self, rhs: u64) -> Self {
+        Self::from_wu(self.to_wu().saturating_mul(rhs))
     }
 
     /// Checked fee rate multiplication.
@@ -199,6 +212,7 @@ crate::internal_macros::impl_fmt_traits_for_u32_wrapper!(Weight, to_wu);
 
 /// Alternative will display the unit.
 impl fmt::Display for Weight {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         if f.alternate() {
             write!(f, "{} wu", self.to_wu())
@@ -217,48 +231,56 @@ crate::internal_macros::impl_op_for_references! {
     impl ops::Add<Weight> for Weight {
         type Output = Weight;
 
+        #[track_caller]
         fn add(self, rhs: Weight) -> Self::Output { Weight::from_wu(self.to_wu() + rhs.to_wu()) }
     }
     impl ops::Sub<Weight> for Weight {
         type Output = Weight;
 
+        #[track_caller]
         fn sub(self, rhs: Weight) -> Self::Output { Weight::from_wu(self.to_wu() - rhs.to_wu()) }
     }
 
     impl ops::Mul<u64> for Weight {
         type Output = Weight;
 
+        #[track_caller]
         fn mul(self, rhs: u64) -> Self::Output { Weight::from_wu(self.to_wu() * rhs) }
     }
     impl ops::Mul<Weight> for u64 {
         type Output = Weight;
 
+        #[track_caller]
         fn mul(self, rhs: Weight) -> Self::Output { Weight::from_wu(self * rhs.to_wu()) }
     }
     impl ops::Div<u64> for Weight {
         type Output = Weight;
 
+        #[track_caller]
         fn div(self, rhs: u64) -> Self::Output { Weight::from_wu(self.to_wu() / rhs) }
     }
     impl ops::Div<Weight> for Weight {
         type Output = u64;
 
+        #[track_caller]
         fn div(self, rhs: Weight) -> Self::Output { self.to_wu() / rhs.to_wu() }
     }
     impl ops::Rem<u64> for Weight {
         type Output = Weight;
 
+        #[track_caller]
         fn rem(self, rhs: u64) -> Self::Output { Weight::from_wu(self.to_wu() % rhs) }
     }
     impl ops::Rem<Weight> for Weight {
-        type Output = u64;
+        type Output = Weight;
 
-        fn rem(self, rhs: Weight) -> Self::Output { self.to_wu() % rhs.to_wu() }
+        #[track_caller]
+        fn rem(self, rhs: Weight) -> Self::Output { Weight::from_wu(self.to_wu() % rhs.to_wu()) }
     }
     impl ops::Div<NonZeroU64> for Weight {
         type Output = Weight;
 
-        fn div(self, rhs: NonZeroU64) -> Self::Output{ Self::from_wu(self.to_wu() / rhs.get()) }
+        fn div(self, rhs: NonZeroU64) -> Self::Output{ Self::from_wu(self.to_wu() / rhs) }
     }
 }
 crate::internal_macros::impl_add_assign!(Weight);
@@ -266,16 +288,19 @@ crate::internal_macros::impl_sub_assign!(Weight);
 
 impl ops::MulAssign<u64> for Weight {
     #[inline]
+    #[track_caller]
     fn mul_assign(&mut self, rhs: u64) { *self = Self::from_wu(self.to_wu() * rhs); }
 }
 
 impl ops::DivAssign<u64> for Weight {
     #[inline]
+    #[track_caller]
     fn div_assign(&mut self, rhs: u64) { *self = Self::from_wu(self.to_wu() / rhs); }
 }
 
 impl ops::RemAssign<u64> for Weight {
     #[inline]
+    #[track_caller]
     fn rem_assign(&mut self, rhs: u64) { *self = Self::from_wu(self.to_wu() % rhs); }
 }
 
@@ -325,6 +350,7 @@ impl<'de> Deserialize<'de> for Weight {
 
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for Weight {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         let w = u64::arbitrary(u)?;
         Ok(Self::from_wu(w))
@@ -436,15 +462,15 @@ mod tests {
 
     #[test]
     fn to_vb_floor() {
-        assert_eq!(Weight::from_wu(8).to_vbytes_floor(), 2);
-        assert_eq!(Weight::from_wu(9).to_vbytes_floor(), 2);
+        assert_eq!(Weight::from_wu(8).to_vb_floor(), 2);
+        assert_eq!(Weight::from_wu(9).to_vb_floor(), 2);
     }
 
     #[test]
     fn to_vb_ceil() {
-        assert_eq!(Weight::from_wu(4).to_vbytes_ceil(), 1);
-        assert_eq!(Weight::from_wu(5).to_vbytes_ceil(), 2);
-        assert_eq!(Weight::MAX.to_vbytes_ceil(), u64::MAX / Weight::WITNESS_SCALE_FACTOR + 1);
+        assert_eq!(Weight::from_wu(4).to_vb_ceil(), 1);
+        assert_eq!(Weight::from_wu(5).to_vb_ceil(), 2);
+        assert_eq!(Weight::MAX.to_vb_ceil(), u64::MAX / Weight::WITNESS_SCALE_FACTOR + 1);
     }
 
     #[test]
@@ -480,6 +506,28 @@ mod tests {
 
     #[test]
     fn checked_div_overflows() { assert!(TWO.checked_div(0).is_none()) }
+
+    #[test]
+    fn saturating_add() {
+        assert_eq!(ONE.saturating_add(ONE), TWO);
+        assert_eq!(Weight::ZERO.saturating_add(Weight::ZERO), Weight::ZERO);
+        assert_eq!(Weight::MAX.saturating_add(ONE), Weight::MAX);
+    }
+
+    #[test]
+    fn saturating_sub() {
+        assert_eq!(TWO.saturating_sub(ONE), ONE);
+        assert_eq!(Weight::ZERO.saturating_sub(ONE), Weight::ZERO);
+        assert_eq!(ONE.saturating_sub(TWO), Weight::ZERO);
+    }
+
+    #[test]
+    fn saturating_mul() {
+        assert_eq!(TWO.saturating_mul(2), FOUR);
+        assert_eq!(TWO.saturating_mul(0), Weight::ZERO);
+        assert_eq!(Weight::MAX.saturating_mul(2), Weight::MAX);
+        assert_eq!(TWO.saturating_mul(u64::MAX), Weight::MAX);
+    }
 
     #[test]
     #[allow(clippy::op_ref)]
@@ -568,7 +616,7 @@ mod tests {
         let weight3 = Weight::from_wu(3);
 
         let remainder = weight10 % weight3;
-        assert_eq!(remainder, 1);
+        assert_eq!(remainder, Weight::from_wu(1));
 
         let remainder = weight10 % 3;
         assert_eq!(remainder, Weight::from_wu(1));
@@ -579,6 +627,16 @@ mod tests {
         let mut weight = Weight::from_wu(10);
         weight %= 3;
         assert_eq!(weight, Weight::from_wu(1));
+    }
+
+    #[test]
+    fn weight_algebra() {
+        let a = Weight::from_wu(700);
+        let b = Weight::from_wu(300);
+        let d = a / b;
+        let r = a % b;
+
+        assert_eq!(a, d * b + r);
     }
 
     #[test]

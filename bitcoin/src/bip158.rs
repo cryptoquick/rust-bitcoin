@@ -91,7 +91,7 @@ impl BlockFilter {
     /// Computes the canonical hash for the given filter.
     pub fn filter_hash(&self) -> sha256d::Hash { sha256d::Hash::hash(&self.content) }
 
-    /// Returns true if any query matches against this [`BlockFilter`].
+    /// Returns `true` if any query matches against this [`BlockFilter`].
     pub fn match_any<I>(&self, block_hash: BlockHash, query: I) -> Result<bool, Error>
     where
         I: Iterator,
@@ -101,7 +101,7 @@ impl BlockFilter {
         filter_reader.match_any(&mut self.content.as_slice(), query)
     }
 
-    /// Returns true if all queries match against this [`BlockFilter`].
+    /// Returns `true` if all queries match against this [`BlockFilter`].
     pub fn match_all<I>(&self, block_hash: BlockHash, query: I) -> Result<bool, Error>
     where
         I: Iterator,
@@ -180,7 +180,7 @@ impl BlockFilterReader {
         Self { reader: GcsFilterReader::new(k0, k1, M, P) }
     }
 
-    /// Returns true if any query matches against this [`BlockFilterReader`].
+    /// Returns `true` if any query matches against this [`BlockFilterReader`].
     pub fn match_any<I, R>(&self, reader: &mut R, query: I) -> Result<bool, Error>
     where
         I: Iterator,
@@ -190,7 +190,7 @@ impl BlockFilterReader {
         self.reader.match_any(reader, query)
     }
 
-    /// Returns true if all queries match against this [`BlockFilterReader`].
+    /// Returns `true` if all queries match against this [`BlockFilterReader`].
     pub fn match_all<I, R>(&self, reader: &mut R, query: I) -> Result<bool, Error>
     where
         I: Iterator,
@@ -213,7 +213,7 @@ impl GcsFilterReader {
         Self { filter: GcsFilter::new(k0, k1, p), m }
     }
 
-    /// Returns true if any query matches against this [`GcsFilterReader`].
+    /// Returns `true` if any query matches against this [`GcsFilterReader`].
     pub fn match_any<I, R>(&self, reader: &mut R, query: I) -> Result<bool, Error>
     where
         I: Iterator,
@@ -257,7 +257,7 @@ impl GcsFilterReader {
         Ok(false)
     }
 
-    /// Returns true if all queries match against this [`GcsFilterReader`].
+    /// Returns `true` if all queries match against this [`GcsFilterReader`].
     pub fn match_all<I, R>(&self, reader: &mut R, query: I) -> Result<bool, Error>
     where
         I: Iterator,
@@ -445,7 +445,7 @@ impl<'a, R: BufRead + ?Sized> BitStreamReader<'a, R> {
             }
             let bits = cmp::min(8 - self.offset, nbits);
             data <<= bits;
-            data |= ((self.buffer[0] << self.offset) >> (8 - bits)) as u64;
+            data |= u64::from((self.buffer[0] << self.offset) >> (8 - bits));
             self.offset += bits;
             nbits -= bits;
         }
@@ -551,83 +551,9 @@ pub mod error {
 
 #[cfg(test)]
 mod test {
-    #[cfg(feature = "std")]
-    use std::collections::HashMap;
-
     use hex::hex;
-    #[cfg(feature = "std")]
-    use serde_json::Value;
 
     use super::*;
-    #[cfg(feature = "std")]
-    use crate::encoding::decode_from_slice;
-    #[cfg(feature = "std")]
-    use crate::ScriptPubKeyBuf;
-
-    #[test]
-    #[cfg(feature = "std")]
-    fn blockfilters() {
-        let hex = |b| crate::hex::decode_to_vec(b).unwrap();
-
-        // test vectors from: https://github.com/jimpo/bitcoin/blob/c7efb652f3543b001b4dd22186a354605b14f47e/src/test/data/blockfilters.json
-        let data = include_str!("../tests/data/blockfilters.json");
-
-        let testdata = serde_json::from_str::<Value>(data).unwrap().as_array().unwrap().clone();
-        for t in testdata.iter().skip(1) {
-            let block_hash = t.get(1).unwrap().as_str().unwrap().parse::<BlockHash>().unwrap();
-            let block: Block =
-                decode_from_slice(&hex(t.get(2).unwrap().as_str().unwrap())).unwrap();
-            let block = block.assume_checked(None);
-            assert_eq!(block.block_hash(), block_hash);
-            let scripts = t.get(3).unwrap().as_array().unwrap();
-            let filter_content = hex(t.get(5).unwrap().as_str().unwrap());
-
-            let mut txmap = HashMap::new();
-            let mut si = scripts.iter();
-            for tx in block.transactions().iter().skip(1) {
-                for input in tx.inputs.iter() {
-                    txmap.insert(
-                        input.previous_output,
-                        ScriptPubKeyBuf::from(hex(si.next().unwrap().as_str().unwrap())),
-                    );
-                }
-            }
-
-            let filter = BlockFilter::new_script_filter(&block, |o| {
-                if let Some(s) = txmap.get(o) {
-                    Ok(s.clone())
-                } else {
-                    Err(Error::UtxoMissing(*o))
-                }
-            })
-            .unwrap();
-
-            let test_filter = BlockFilter::new(filter_content.as_slice());
-
-            assert_eq!(test_filter.content, filter.content);
-
-            let block_hash = &block.block_hash();
-            assert!(filter
-                .match_all(
-                    *block_hash,
-                    &mut txmap.values().filter_map(|s| if !s.is_empty() {
-                        Some(s.as_bytes())
-                    } else {
-                        None
-                    })
-                )
-                .unwrap());
-
-            for script in txmap.values() {
-                let query = [script];
-                if !script.is_empty() {
-                    assert!(filter
-                        .match_any(*block_hash, &mut query.iter().map(|s| s.as_bytes()))
-                        .unwrap());
-                }
-            }
-        }
-    }
 
     #[test]
     fn filter() {

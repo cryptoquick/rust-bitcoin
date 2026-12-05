@@ -5,7 +5,6 @@
 #![cfg(feature = "alloc")]
 #![cfg(feature = "serde")]
 
-use bincode::serialize;
 use bitcoin_units::absolute::{Height, LockTime as AbsoluteLockTime, MedianTimePast};
 use bitcoin_units::relative::{LockTime as RelativeLockTime, NumberOf512Seconds, NumberOfBlocks};
 use bitcoin_units::{
@@ -78,13 +77,13 @@ impl Serde {
             signed_opt_as_sat: Some(SignedAmount::MAX),
             signed_opt_as_btc: Some(SignedAmount::MAX),
 
-            vb_floor: FeeRate::BROADCAST_MIN,
-            vb_ceil: FeeRate::BROADCAST_MIN,
-            kwu: FeeRate::BROADCAST_MIN,
+            vb_floor: FeeRate::from_sat_per_vb_u32(1),
+            vb_ceil: FeeRate::from_sat_per_vb_u32(1),
+            kwu: FeeRate::from_sat_per_vb_u32(1),
 
-            opt_vb_floor: Some(FeeRate::BROADCAST_MIN),
-            opt_vb_ceil: Some(FeeRate::BROADCAST_MIN),
-            opt_kwu: Some(FeeRate::BROADCAST_MIN),
+            opt_vb_floor: Some(FeeRate::from_sat_per_vb_u32(1)),
+            opt_vb_ceil: Some(FeeRate::from_sat_per_vb_u32(1)),
+            opt_kwu: Some(FeeRate::from_sat_per_vb_u32(1)),
 
             block_height: BlockHeight::MAX,
             block_height_interval: BlockHeightInterval::MAX,
@@ -96,7 +95,7 @@ impl Serde {
             rel_locktime: RelativeLockTime::Blocks(NumberOfBlocks::MAX),
 
             target: Target::MAX_ATTAINABLE_MAINNET,
-            work: Target::MAX_ATTAINABLE_MAINNET.to_work(),
+            work: Target::MAX_ATTAINABLE_MAINNET.to_work().unwrap(),
         }
     }
 }
@@ -104,7 +103,7 @@ impl Serde {
 #[test]
 fn serde_regression() {
     let t = Serde::new();
-    let got = serialize(&t).unwrap();
+    let got = bincode::serde::encode_to_vec(&t, bincode::config::legacy()).unwrap();
     let want = include_bytes!("data/serde_bincode");
     assert_eq!(got, want);
 }
@@ -114,6 +113,28 @@ fn sat(sat: u64) -> Amount { Amount::from_sat(sat).unwrap() }
 
 #[track_caller]
 fn ssat(ssat: i64) -> SignedAmount { SignedAmount::from_sat(ssat).unwrap() }
+
+#[test]
+fn serde_amount_as_sat_varint_round_trip() {
+    // Other tests use JSON and serde_test, which carry the type with
+    // the value and ignore the deserialize hint.
+    // Varint bincode bytes do not say if a number is signed, so the
+    // deserialize hint decides how they get decoded.
+    #[derive(Serialize, Deserialize, PartialEq, Debug)]
+    struct T {
+        #[serde(with = "crate::amount::serde::as_sat")]
+        pub amt: Amount,
+    }
+
+    // bincode 1 DefaultOptions is varint; legacy() is fixint like bincode::serialize.
+    let config = bincode::config::legacy().with_variable_int_encoding();
+    for amt in [Amount::ZERO, Amount::ONE_SAT, Amount::MAX] {
+        let t = T { amt };
+        let bytes = bincode::serde::encode_to_vec(&t, config).unwrap();
+        let (decoded, _) = bincode::serde::decode_from_slice::<T, _>(&bytes, config).unwrap();
+        assert_eq!(decoded, t);
+    }
+}
 
 #[test]
 #[cfg(feature = "serde")]
@@ -131,9 +152,28 @@ fn serde_amount_as_sat() {
         &[
             serde_test::Token::Struct { name: "T", len: 2 },
             serde_test::Token::Str("amt"),
-            serde_test::Token::I64(123_456_789),
+            serde_test::Token::U64(123_456_789),
             serde_test::Token::Str("samt"),
             serde_test::Token::I64(-123_456_789),
+            serde_test::Token::StructEnd,
+        ],
+    );
+}
+
+#[test]
+fn serde_amount_as_sat_accepts_positive_i64() {
+    #[derive(Deserialize, PartialEq, Debug)]
+    struct T {
+        #[serde(with = "crate::amount::serde::as_sat")]
+        pub amt: Amount,
+    }
+
+    serde_test::assert_de_tokens(
+        &T { amt: sat(123_456_789) },
+        &[
+            serde_test::Token::Struct { name: "T", len: 1 },
+            serde_test::Token::Str("amt"),
+            serde_test::Token::I64(123_456_789),
             serde_test::Token::StructEnd,
         ],
     );
@@ -160,9 +200,9 @@ fn serde_amount_as_sat_vec() {
             serde_test::Token::Struct { name: "T", len: 2 },
             serde_test::Token::Str("amt"),
             serde_test::Token::Seq { len: Some(3) },
-            serde_test::Token::I64(123),
-            serde_test::Token::I64(456),
-            serde_test::Token::I64(789),
+            serde_test::Token::U64(123),
+            serde_test::Token::U64(456),
+            serde_test::Token::U64(789),
             serde_test::Token::SeqEnd,
             serde_test::Token::Str("samt"),
             serde_test::Token::Seq { len: Some(3) },
@@ -321,6 +361,11 @@ fn serde_amount_as_btc_opt() {
         let v = serde_json::to_string(s).unwrap();
         let w: T = serde_json::from_str(&v).unwrap();
         assert_eq!(w, *s);
+
+        let bytes = bincode::serde::encode_to_vec(s, bincode::config::legacy()).unwrap();
+        let (round_trip, _): (T, usize) =
+            bincode::serde::decode_from_slice(&bytes, bincode::config::legacy()).unwrap();
+        assert_eq!(round_trip, *s);
     }
 
     let t: T = serde_json::from_str("{\"amt\": 2.5, \"samt\": -2.5}").unwrap();
@@ -399,6 +444,11 @@ fn serde_amount_as_str_opt() {
         let v = serde_json::to_string(s).unwrap();
         let w: T = serde_json::from_str(&v).unwrap();
         assert_eq!(w, *s);
+
+        let bytes = bincode::serde::encode_to_vec(s, bincode::config::legacy()).unwrap();
+        let (round_trip, _): (T, usize) =
+            bincode::serde::decode_from_slice(&bytes, bincode::config::legacy()).unwrap();
+        assert_eq!(round_trip, *s);
     }
 
     let t: T =
@@ -417,10 +467,10 @@ fn serde_amount_as_str_opt() {
 }
 
 #[track_caller]
-fn fee_rate_vb(vb: u32) -> FeeRate { FeeRate::from_sat_per_vb(vb) }
+fn fee_rate_vb(vb: u32) -> FeeRate { FeeRate::from_sat_per_vb_u32(vb) }
 
 #[track_caller]
-fn fee_rate_kwu(vb: u32) -> FeeRate { FeeRate::from_sat_per_kwu(vb) }
+fn fee_rate_kwu(vb: u32) -> FeeRate { FeeRate::from_sat_per_kwu_u32(vb) }
 
 #[test]
 #[cfg(feature = "serde")]
@@ -578,7 +628,7 @@ fn serde_fee_rate_floor_vs_ceil() {
         fee_rate: FeeRate,
     }
 
-    let fee_rate = FeeRate::from_sat_per_kwu(251);
+    let fee_rate = FeeRate::from_sat_per_kwu_u32(251);
 
     let floor = Floor { fee_rate };
     let ceil = Ceil { fee_rate };
@@ -798,7 +848,7 @@ fn serde_as_locktime_from_blocks() {
 
     let orig = T {
         a_lt: AbsoluteLockTime::Blocks(Height::from_u32(1_000).unwrap()),
-        r_lt: RelativeLockTime::Blocks(NumberOfBlocks::from_height(1_000)),
+        r_lt: RelativeLockTime::Blocks(NumberOfBlocks::from_count(1_000)),
     };
 
     let json = "{\"a_lt\": 1000, \"r_lt\": 1000}";
@@ -851,7 +901,7 @@ fn le_bytes() -> [u8; 32] {
 fn serde_regression_work() {
     let work = Work::from_le_bytes(le_bytes());
 
-    let got = serialize(&work).unwrap();
+    let got = bincode::serde::encode_to_vec(work, bincode::config::legacy()).unwrap();
     let want = include_bytes!("data/u256_bincode") as &[_];
     assert_eq!(got, want);
 }
@@ -860,7 +910,71 @@ fn serde_regression_work() {
 fn serde_regression_target() {
     let target = Target::from_le_bytes(le_bytes());
 
-    let got = serialize(&target).unwrap();
+    let got = bincode::serde::encode_to_vec(target, bincode::config::legacy()).unwrap();
     let want = include_bytes!("data/u256_bincode") as &[_];
     assert_eq!(got, want);
+}
+
+#[test]
+fn vec_deserializers_do_not_trust_size_hint() {
+    use serde::de::value::{Error, SeqAccessDeserializer};
+    use serde::de::{DeserializeSeed, SeqAccess};
+
+    struct FakeHugeHint;
+    impl<'de> SeqAccess<'de> for FakeHugeHint {
+        type Error = Error;
+        fn next_element_seed<T: DeserializeSeed<'de>>(
+            &mut self,
+            _: T,
+        ) -> Result<Option<T::Value>, Error> {
+            Ok(None)
+        }
+        fn size_hint(&self) -> Option<usize> { Some(usize::MAX) }
+    }
+
+    macro_rules! check_vec_alloc_succeeds {
+        ($($deserializer:path => $expected_type:ty),* $(,)?) => {$(
+            let got: Vec<$expected_type> = $deserializer(SeqAccessDeserializer::new(FakeHugeHint)).unwrap();
+            assert!(got.is_empty());
+        )*};
+    }
+    check_vec_alloc_succeeds!(
+        amount::serde::as_sat::vec::deserialize => Amount,
+        amount::serde::as_btc::vec::deserialize => Amount,
+        amount::serde::as_str::vec::deserialize => Amount,
+        fee_rate::serde::as_sat_per_kwu_floor::vec::deserialize => FeeRate,
+        fee_rate::serde::as_sat_per_vb_floor::vec::deserialize => FeeRate,
+        fee_rate::serde::as_sat_per_vb_ceil::vec::deserialize => FeeRate,
+    );
+}
+
+#[test]
+fn serde_opt_null_through_flatten() {
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Inner {
+        #[serde(with = "amount::serde::as_sat::opt")]
+        a: Option<Amount>,
+        #[serde(with = "amount::serde::as_btc::opt")]
+        b: Option<SignedAmount>,
+        #[serde(with = "amount::serde::as_str::opt")]
+        c: Option<Amount>,
+        #[serde(with = "fee_rate::serde::as_sat_per_kwu_floor::opt")]
+        d: Option<FeeRate>,
+        #[serde(with = "fee_rate::serde::as_sat_per_vb_floor::opt")]
+        e: Option<FeeRate>,
+        #[serde(with = "fee_rate::serde::as_sat_per_vb_ceil::opt")]
+        f: Option<FeeRate>,
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Outer {
+        #[serde(flatten)]
+        inner: Inner,
+    }
+
+    let none = Outer { inner: Inner { a: None, b: None, c: None, d: None, e: None, f: None } };
+    let json = "{\"a\":null,\"b\":null,\"c\":null,\"d\":null,\"e\":null,\"f\":null}";
+
+    assert_eq!(serde_json::from_str::<Outer>(json).unwrap(), none);
+    assert_eq!(serde_json::to_string(&none).unwrap(), json);
 }

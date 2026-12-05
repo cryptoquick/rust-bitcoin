@@ -19,7 +19,7 @@ use super::{
     parse_signed_to_satoshi, split_amount_and_denomination, Denomination, Display, DisplayStyle,
     OutOfRangeError, ParseAmountError, ParseError, SignedAmount,
 };
-use crate::result::{MathOp, NumOpError as E, NumOpResult};
+use crate::result::{MathErrorKind, MathOp, NumOpError as E, NumOpResult};
 use crate::{parse_int, FeeRate, Weight};
 
 mod encapsulate {
@@ -27,17 +27,13 @@ mod encapsulate {
 
     /// An amount.
     ///
-    /// The [`Amount`] type can be used to express Bitcoin amounts that support arithmetic and
+    /// The [`Amount`] type can be used to express bitcoin amounts that support arithmetic and
     /// conversion to various denominations. The [`Amount`] type does not implement [`serde`] traits
     /// but we do provide modules for serializing as satoshis or bitcoin.
     ///
-    /// **Warning!**
-    ///
-    /// This type implements several arithmetic operations from [`core::ops`].
-    /// To prevent errors due to an overflow when using these operations,
-    /// it is advised to instead use the checked arithmetic methods whose names
-    /// start with `checked_`. The operations from [`core::ops`] that [`Amount`]
-    /// implements will panic when an overflow occurs.
+    /// The type is limited to 21 million bitcoins and provides a convenient way to handle
+    /// arithmetic errors. See the [module documentation](crate::amount) for rationale and further
+    /// guidance.
     ///
     /// # Examples
     ///
@@ -59,6 +55,7 @@ mod encapsulate {
 
     impl Amount {
         /// The maximum value of an amount.
+        #[doc(alias = "MAX_MONEY")]
         pub const MAX: Self = Self(21_000_000 * 100_000_000);
 
         /// The minimum value of an amount.
@@ -79,7 +76,7 @@ mod encapsulate {
         ///
         /// # Errors
         ///
-        /// If `satoshi` is outside of valid range (greater than [`Self::MAX_MONEY`]).
+        /// If `satoshi` is outside of valid range (greater than [`Self::MAX`]).
         ///
         /// # Examples
         ///
@@ -92,7 +89,7 @@ mod encapsulate {
         /// ```
         #[inline]
         pub const fn from_sat(satoshi: u64) -> Result<Self, OutOfRangeError> {
-            if satoshi > Self::MAX_MONEY.to_sat() {
+            if satoshi > Self::MAX.to_sat() {
                 Err(OutOfRangeError { is_signed: false, is_greater_than_max: true })
             } else {
                 Ok(Self(satoshi))
@@ -116,11 +113,23 @@ impl Amount {
     /// Exactly fifty bitcoin.
     pub const FIFTY_BTC: Self = Self::from_btc_u16(50);
 
-    /// The maximum value allowed as an amount. Useful for sanity checking.
-    pub const MAX_MONEY: Self = Self::MAX;
-
     /// The number of bytes that an amount contributes to the size of a transaction.
     pub const SIZE: usize = 8; // Serialized length of a u64.
+
+    /// Gets the number of millisatoshis in this [`Amount`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use bitcoin_units::Amount;
+    /// assert_eq!(Amount::ONE_BTC.to_msat(), 100_000_000_000);
+    /// ```
+    #[inline]
+    pub const fn to_msat(self) -> u64 {
+        // Proof that overflow is impossible
+        const _: () = assert!(Amount::MAX.to_sat().checked_mul(1000).is_some());
+        self.to_sat() * 1000
+    }
 
     /// Constructs a new [`Amount`] with satoshi precision and the given number of satoshis.
     ///
@@ -132,18 +141,21 @@ impl Amount {
         let sats = const_casts::u32_to_u64(satoshi);
         match Self::from_sat(sats) {
             Ok(amount) => amount,
-            Err(_) =>
-                panic!("unreachable - u32 input [0 to 4,294,967,295 satoshis] is within range"),
+            Err(_) => {
+                panic!("unreachable - u32 input [0 to 4,294,967,295 satoshis] is within range")
+            }
         }
     }
 
     /// Converts from a value expressing a decimal number of bitcoin to an [`Amount`].
     ///
+    /// **Warning:** due to precision loss, using floats for financial operations is generally not
+    /// recommended. It can be avoided by using an integer number of satoshis or string-encoded
+    /// btc in APIs that require it.
+    ///
     /// # Errors
     ///
     /// If the amount is too precise, negative, or greater than 21,000,000.
-    ///
-    /// Please be aware of the risk of using floating-point numbers.
     ///
     /// # Examples
     ///
@@ -193,11 +205,11 @@ impl Amount {
         let (is_neg, amount) =
             parse_signed_to_satoshi(s, denom).map_err(|error| error.convert(false))?;
         if is_neg {
-            return Err(ParseAmountError(ParseAmountErrorInner::OutOfRange(
-                OutOfRangeError::negative(),
-            )));
+            return Err(OutOfRangeError::negative())
+                .map_err(ParseAmountErrorInner::OutOfRange)
+                .map_err(ParseAmountError);
         }
-        Self::try_from(amount).map_err(|e| ParseAmountError(ParseAmountErrorInner::OutOfRange(e)))
+        Self::try_from(amount).map_err(ParseAmountErrorInner::OutOfRange).map_err(ParseAmountError)
     }
 
     /// Parses amounts with denomination suffix as produced by [`Self::to_string_with_denomination`]
@@ -220,12 +232,14 @@ impl Amount {
     #[inline]
     pub fn from_str_with_denomination(s: &str) -> Result<Self, ParseError> {
         let (amt, denom) = split_amount_and_denomination(s)?;
-        Self::from_str_in(amt, denom).map_err(|e| ParseError(ParseErrorInner::Amount(e)))
+        Self::from_str_in(amt, denom).map_err(ParseErrorInner::Amount).map_err(ParseError)
     }
 
     /// Expresses this [`Amount`] as a floating-point value in the given [`Denomination`].
     ///
-    /// Please be aware of the risk of using floating-point numbers.
+    /// **Warning:** due to precision loss, using floats for financial operations is generally not
+    /// recommended. It can be avoided by using an integer number of satoshis or string-encoded
+    /// btc in APIs that require it.
     ///
     /// # Examples
     ///
@@ -242,9 +256,11 @@ impl Amount {
         self.to_string_in(denom).parse::<f64>().unwrap()
     }
 
-    /// Expresses this [`Amount`] as a floating-point value in Bitcoin.
+    /// Expresses this [`Amount`] as a floating-point value in bitcoin.
     ///
-    /// Please be aware of the risk of using floating-point numbers.
+    /// **Warning:** due to precision loss, using floats for financial operations is generally not
+    /// recommended. It can be avoided by using an integer number of satoshis or string-encoded
+    /// btc in APIs that require it.
     ///
     /// # Examples
     ///
@@ -260,25 +276,27 @@ impl Amount {
 
     /// Constructs an [`Amount`] from floating-point notation in the given [`Denomination`].
     ///
+    /// **Warning:** due to precision loss, using floats for financial operations is generally not
+    /// recommended. It can be avoided by using an integer number of satoshis or string-encoded btc
+    /// in APIs that require it.
+    ///
     /// # Errors
     ///
     /// If the amount is too big, too precise or negative.
-    ///
-    /// Please be aware of the risk of using floating-point numbers.
     #[inline]
     #[cfg(feature = "alloc")]
     pub fn from_float_in(value: f64, denom: Denomination) -> Result<Self, ParseAmountError> {
         if value < 0.0 {
-            return Err(ParseAmountError(ParseAmountErrorInner::OutOfRange(
-                OutOfRangeError::negative(),
-            )));
+            return Err(OutOfRangeError::negative())
+                .map_err(ParseAmountErrorInner::OutOfRange)
+                .map_err(ParseAmountError);
         }
         // This is inefficient, but the safest way to deal with this. The parsing logic is safe.
         // Any performance-critical application should not be dealing with floats.
         Self::from_str_in(&value.to_string(), denom)
     }
 
-    /// Constructs a new `Amount` from a prefixed hex string.
+    /// Constructs a new [`Amount`] from a prefixed hex string.
     ///
     /// # Errors
     ///
@@ -287,11 +305,12 @@ impl Amount {
     #[inline]
     pub fn from_sat_hex(s: &str) -> Result<Self, ParseAmountError> {
         let amount = parse_int::hex_u64_prefixed(s)
-            .map_err(|e| ParseAmountError(ParseAmountErrorInner::PrefixedHex(e)))?;
-        Self::from_sat(amount).map_err(|e| ParseAmountError(ParseAmountErrorInner::OutOfRange(e)))
+            .map_err(ParseAmountErrorInner::PrefixedHex)
+            .map_err(ParseAmountError)?;
+        Self::from_sat(amount).map_err(ParseAmountErrorInner::OutOfRange).map_err(ParseAmountError)
     }
 
-    /// Constructs a new `Amount` from an unprefixed hex string.
+    /// Constructs a new [`Amount`] from an unprefixed hex string.
     ///
     /// # Errors
     ///
@@ -300,8 +319,9 @@ impl Amount {
     #[inline]
     pub fn from_sat_unprefixed_hex(s: &str) -> Result<Self, ParseAmountError> {
         let amount = parse_int::hex_u64_unprefixed(s)
-            .map_err(|e| ParseAmountError(ParseAmountErrorInner::UnprefixedHex(e)))?;
-        Self::from_sat(amount).map_err(|e| ParseAmountError(ParseAmountErrorInner::OutOfRange(e)))
+            .map_err(ParseAmountErrorInner::UnprefixedHex)
+            .map_err(ParseAmountError)?;
+        Self::from_sat(amount).map_err(ParseAmountErrorInner::OutOfRange).map_err(ParseAmountError)
     }
 
     /// Constructs a new object that implements [`fmt::Display`] in the given [`Denomination`].
@@ -383,12 +403,9 @@ impl Amount {
     #[inline]
     #[must_use]
     pub const fn checked_add(self, rhs: Self) -> Option<Self> {
-        // No `map()` in const context.
         // Unchecked add ok, adding two values less than `MAX_MONEY` cannot overflow an `i64`.
-        match Self::from_sat(self.to_sat() + rhs.to_sat()) {
-            Ok(amount) => Some(amount),
-            Err(_) => None,
-        }
+        let Ok(amount) = Self::from_sat(self.to_sat() + rhs.to_sat()) else { return None };
+        Some(amount)
     }
 
     /// Checked subtraction.
@@ -397,14 +414,9 @@ impl Amount {
     #[inline]
     #[must_use]
     pub const fn checked_sub(self, rhs: Self) -> Option<Self> {
-        // No `map()` in const context.
-        match self.to_sat().checked_sub(rhs.to_sat()) {
-            Some(res) => match Self::from_sat(res) {
-                Ok(amount) => Some(amount),
-                Err(_) => None, // Unreachable because of checked_sub above.
-            },
-            None => None,
-        }
+        let Some(sat) = self.to_sat().checked_sub(rhs.to_sat()) else { return None };
+        let Ok(amount) = Self::from_sat(sat) else { return None };
+        Some(amount)
     }
 
     /// Checked multiplication.
@@ -413,48 +425,33 @@ impl Amount {
     #[inline]
     #[must_use]
     pub const fn checked_mul(self, rhs: u64) -> Option<Self> {
-        // No `map()` in const context.
-        match self.to_sat().checked_mul(rhs) {
-            Some(res) => match Self::from_sat(res) {
-                Ok(amount) => Some(amount),
-                Err(_) => None,
-            },
-            None => None,
-        }
+        let Some(sat) = self.to_sat().checked_mul(rhs) else { return None };
+        let Ok(amount) = Self::from_sat(sat) else { return None };
+        Some(amount)
     }
 
     /// Checked integer division.
     ///
     /// Be aware that integer division loses the remainder if no exact division can be made.
     ///
-    /// Returns [`None`] if overflow occurred.
+    /// Returns [`None`] if `rhs == 0`.
     #[inline]
     #[must_use]
     pub const fn checked_div(self, rhs: u64) -> Option<Self> {
-        // No `map()` in const context.
-        match self.to_sat().checked_div(rhs) {
-            Some(res) => match Self::from_sat(res) {
-                Ok(amount) => Some(amount),
-                Err(_) => None, // Unreachable because of checked_div above.
-            },
-            None => None,
-        }
+        let Some(sat) = self.to_sat().checked_div(rhs) else { return None };
+        let Ok(amount) = Self::from_sat(sat) else { return None };
+        Some(amount)
     }
 
     /// Checked remainder.
     ///
-    /// Returns [`None`] if overflow occurred.
+    /// Returns [`None`] if `rhs == 0`.
     #[inline]
     #[must_use]
     pub const fn checked_rem(self, rhs: u64) -> Option<Self> {
-        // No `map()` in const context.
-        match self.to_sat().checked_rem(rhs) {
-            Some(res) => match Self::from_sat(res) {
-                Ok(amount) => Some(amount),
-                Err(_) => None, // Unreachable because of checked_rem above.
-            },
-            None => None,
-        }
+        let Some(sat) = self.to_sat().checked_rem(rhs) else { return None };
+        let Ok(amount) = Self::from_sat(sat) else { return None };
+        Some(amount)
     }
 
     /// Converts to a signed amount.
@@ -466,10 +463,10 @@ impl Amount {
             .expect("range of Amount is within range of SignedAmount")
     }
 
-    /// Infallibly subtracts one `Amount` from another returning a [`SignedAmount`].
+    /// Infallibly subtracts one [`Amount`] from another returning a [`SignedAmount`].
     ///
-    /// Since `SignedAmount::MIN` is equivalent to `-Amount::MAX` subtraction of two signed amounts
-    /// can never overflow a `SignedAmount`.
+    /// Since [`SignedAmount::MIN`] is equivalent to `-`[`Amount::MAX`] subtraction of two signed
+    /// amounts can never overflow a [`SignedAmount`].
     #[inline]
     #[must_use]
     pub fn signed_sub(self, rhs: Self) -> SignedAmount {
@@ -481,21 +478,20 @@ impl Amount {
     ///
     /// Be aware that integer division loses the remainder if no exact division
     /// can be made. See also [`Self::div_by_weight_ceil`].
+    #[inline]
     pub const fn div_by_weight_floor(self, weight: Weight) -> NumOpResult<FeeRate> {
-        let wu = weight.to_wu();
+        let wu = weight.to_wu() as u128;
 
-        // Mul by 1,000 because we use per/kwu.
-        if let Some(sats) = self.to_sat().checked_mul(1_000) {
-            match sats.checked_div(wu) {
-                Some(fee_rate) =>
-                    if let Ok(amount) = Self::from_sat(fee_rate) {
-                        return FeeRate::from_per_kwu(amount);
-                    },
-                None => return R::Error(E::while_doing(MathOp::Div)),
-            }
+        let sats = self.to_sat() as u128;
+        match (sats * 4_000_000).checked_div(wu) {
+            Some(fee_rate) if fee_rate <= const_casts::u64_to_u128(u64::MAX) =>
+                R::Valid(FeeRate::from_sat_per_mvb(fee_rate as u64)),
+            Some(_) => R::Error(E::while_doing(MathErrorKind::Overflow {
+                op: MathOp::Div,
+                is_negative: false,
+            })),
+            None => R::Error(E::while_doing(MathErrorKind::DivByZero)),
         }
-        // Use `MathOp::Mul` because `Div` implies div by zero.
-        R::Error(E::while_doing(MathOp::Mul))
     }
 
     /// Checked weight ceiling division.
@@ -509,27 +505,29 @@ impl Amount {
     /// ```
     /// # use bitcoin_units::{amount, Amount, FeeRate, Weight};
     /// let amount = Amount::from_sat(10)?;
-    /// let weight = Weight::from_wu(300);
+    /// let weight = Weight::from_wu(200);
     /// let fee_rate = amount.div_by_weight_ceil(weight).expect("valid fee rate");
-    /// assert_eq!(fee_rate, FeeRate::from_sat_per_kwu(34));
+    /// assert_eq!(fee_rate, FeeRate::from_sat_per_kwu_u32(50));
     /// # Ok::<_, amount::OutOfRangeError>(())
     /// ```
+    #[inline]
     pub const fn div_by_weight_ceil(self, weight: Weight) -> NumOpResult<FeeRate> {
-        let wu = weight.to_wu();
+        let wu = weight.to_wu() as u128;
         if wu == 0 {
-            return R::Error(E::while_doing(MathOp::Div));
+            return R::Error(E::while_doing(MathErrorKind::DivByZero));
         }
 
-        // Mul by 1,000 because we use per/kwu.
-        if let Some(sats) = self.to_sat().checked_mul(1_000) {
-            // No need to use checked arithmetic because wu is non-zero.
-            let fee_rate = sats.div_ceil(wu);
-            if let Ok(amount) = Self::from_sat(fee_rate) {
-                return FeeRate::from_per_kwu(amount);
-            }
+        let sats = self.to_sat() as u128;
+        // No need to use checked arithmetic because wu is non-zero.
+        let fee_rate = (sats * 4_000_000).div_ceil(wu);
+        if fee_rate <= const_casts::u64_to_u128(u64::MAX) {
+            R::Valid(FeeRate::from_sat_per_mvb(fee_rate as u64))
+        } else {
+            R::Error(E::while_doing(MathErrorKind::Overflow {
+                op: MathOp::Div,
+                is_negative: false,
+            }))
         }
-        // Use `MathOp::Mul` because `Div` implies div by zero.
-        R::Error(E::while_doing(MathOp::Mul))
     }
 
     /// Checked fee rate floor division.
@@ -537,12 +535,23 @@ impl Amount {
     /// Computes the maximum weight that would result in a fee less than or equal to this amount
     /// at the given `fee_rate`. Uses floor division to ensure the resulting weight doesn't cause
     /// the fee to exceed the amount.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `fee_rate` is zero, or if the resulting weight would exceed
+    /// [`Weight::MAX`].
+    #[inline]
     pub const fn div_by_fee_rate_floor(self, fee_rate: FeeRate) -> NumOpResult<Weight> {
-        debug_assert!(Self::MAX.to_sat().checked_mul(1_000).is_some());
-        let msats = self.to_sat() * 1_000;
-        match msats.checked_div(fee_rate.to_sat_per_kwu_ceil()) {
-            Some(wu) => R::Valid(Weight::from_wu(wu)),
-            None => R::Error(E::while_doing(MathOp::Div)),
+        let rate = fee_rate.to_sat_per_mvb() as u128;
+        let sats = self.to_sat() as u128;
+        match (sats * 4_000_000).checked_div(rate) {
+            Some(wu) if wu <= const_casts::u64_to_u128(u64::MAX) =>
+                R::Valid(Weight::from_wu(wu as u64)),
+            Some(_) => R::Error(E::while_doing(MathErrorKind::Overflow {
+                op: MathOp::Div,
+                is_negative: false,
+            })),
+            None => R::Error(E::while_doing(MathErrorKind::DivByZero)),
         }
     }
 
@@ -550,17 +559,30 @@ impl Amount {
     ///
     /// Computes the minimum weight that would result in a fee greater than or equal to this amount
     /// at the given `fee_rate`. Uses ceiling division to ensure the resulting weight is sufficient.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `fee_rate` is zero, or if the resulting weight would exceed
+    /// [`Weight::MAX`].
+    #[inline]
     pub const fn div_by_fee_rate_ceil(self, fee_rate: FeeRate) -> NumOpResult<Weight> {
-        // Use ceil because result is used as the divisor.
-        let rate = fee_rate.to_sat_per_kwu_ceil();
-        // Early return so we do not have to use checked arithmetic below.
+        // Operate on u128 to gracefully handle potential intermediate overflow
+        // case below, e.g. Amount::MAX * 4_000_000 > u64::MAX.
+        let rate = const_casts::u64_to_u128(fee_rate.to_sat_per_mvb());
+        let sats = const_casts::u64_to_u128(self.to_sat());
         if rate == 0 {
-            return R::Error(E::while_doing(MathOp::Div));
+            return R::Error(E::while_doing(MathErrorKind::DivByZero));
         }
-
-        debug_assert!(Self::MAX.to_sat().checked_mul(1_000).is_some());
-        let msats = self.to_sat() * 1_000;
-        NumOpResult::Valid(Weight::from_wu(msats.div_ceil(rate)))
+        // Save division until the end to keep precision (no intermediate integer rounding).
+        let wu = (sats * 4_000_000).div_ceil(rate);
+        if wu <= const_casts::u64_to_u128(u64::MAX) {
+            R::Valid(Weight::from_wu(wu as u64))
+        } else {
+            R::Error(E::while_doing(MathErrorKind::Overflow {
+                op: MathOp::Div,
+                is_negative: false,
+            }))
+        }
     }
 }
 
@@ -572,13 +594,14 @@ impl default::Default for Amount {
 }
 
 impl fmt::Debug for Amount {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "Amount({} SAT)", self.to_sat())
     }
 }
 
 // No one should depend on a binding contract for Display for this type.
-// Just using Bitcoin denominated string.
+// Just using bitcoin denominated string.
 impl fmt::Display for Amount {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -663,6 +686,7 @@ crate::decoder_newtype! {
 
 #[cfg(feature = "arbitrary")]
 impl<'a> Arbitrary<'a> for Amount {
+    #[inline]
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         let sats = u.int_in_range(Self::MIN.to_sat()..=Self::MAX.to_sat())?;
         Ok(Self::from_sat(sats).expect("range is valid"))

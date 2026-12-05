@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! The `WitnessMerkleNode` type.
+//! The [`WitnessMerkleNode`] type.
 
 use core::convert::Infallible;
 use core::fmt;
@@ -29,24 +29,31 @@ type Inner = sha256d::Hash;
 include!("./generic.rs");
 
 impl WitnessMerkleNode {
-    /// Convert a [`Wtxid`] hash to a leaf node of the tree.
+    /// Converts a [`Wtxid`] hash to a leaf node of the tree.
+    #[inline]
     pub fn from_leaf(leaf: Wtxid) -> Self { MerkleNode::from_leaf(leaf) }
 
-    /// Combine two nodes to get a single node. The final node of a tree is called the "root".
+    /// Combines two nodes to get a single node. The final node of a tree is called the "root".
+    #[inline]
     #[must_use]
     pub fn combine(&self, other: &Self) -> Self { MerkleNode::combine(self, other) }
 
-    /// Given an iterator of leaves, compute the Merkle root.
+    /// Computes the Merkle root from an iterator of leaves.
     ///
-    /// Returns `None` if the iterator was empty, or if the transaction list contains
-    /// consecutive duplicates which would trigger CVE 2012-2459. Blocks with duplicate
+    /// # Returns
+    ///
+    /// [`None`] if the iterator was empty, or if the transaction list contains
+    /// consecutive duplicates which would trigger CVE-2012-2459. Blocks with duplicate
     /// transactions will always be invalid, so there is no harm in us refusing to
-    /// compute their merkle roots.
+    /// compute their Merkle roots.
+    ///
+    /// Also returns [`None`] if the `alloc` feature is disabled and `iter` has more than
+    /// 32,767 transactions.
     ///
     /// Unless you are certain your transaction list is nonempty and has no duplicates,
-    /// you should not unwrap the `Option` returned by this method!
-    pub fn calculate_root<I: Iterator<Item = Wtxid>>(iter: I) -> Option<Self> {
-        MerkleNode::calculate_root(iter)
+    /// you should not unwrap the [`Option`] returned by this method!
+    pub fn calculate_root<I: IntoIterator<Item = Wtxid>>(iter: I) -> Option<Self> {
+        MerkleNode::calculate_root(iter.into_iter())
     }
 }
 
@@ -84,15 +91,17 @@ crate::decoder_newtype! {
     }
 }
 
-/// An error consensus decoding a `WitnessMerkleNode`.
+/// An error consensus decoding a [`WitnessMerkleNode`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WitnessMerkleNodeDecoderError(encoding::UnexpectedEofError);
 
 impl From<Infallible> for WitnessMerkleNodeDecoderError {
+    #[inline]
     fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for WitnessMerkleNodeDecoderError {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write_err!(f, "witness merkle node decoder error"; self.0)
     }
@@ -100,6 +109,7 @@ impl fmt::Display for WitnessMerkleNodeDecoderError {
 
 #[cfg(feature = "std")]
 impl std::error::Error for WitnessMerkleNodeDecoderError {
+    #[inline]
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.0) }
 }
 

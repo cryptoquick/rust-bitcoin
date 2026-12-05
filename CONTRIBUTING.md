@@ -18,7 +18,6 @@ changes to this document in a pull request.
   * [Building](#building)
 - [Development Tools](#development-tools)
   * [Just](#just)
-  * [Githooks](#githooks)
   * [Building the docs](#building-the-docs)
 - [Contribution workflow](#contribution-workflow)
   * [Preparing PRs](#preparing-prs)
@@ -115,11 +114,6 @@ detailed instructions.
 
 We support [`just`](https://just.systems/man/en/) for running dev workflow commands. Run `just` from
 your shell to see a list of available sub-commands.
-
-### Githooks
-
-To assist devs in catching errors _before_ running CI we provide some githooks. Copy the hooks in `githooks/`
-to your githooks folder or run `just githooks-install` to copy them all.
 
 ### Building the docs
 
@@ -306,7 +300,7 @@ apoelstra@wpsoftware.net, encrypted with his public key from
 
 ## Testing
 
-Related to the security aspect, rust bitcoin developers take testing very
+Related to the security aspect, rust-bitcoin developers take testing very
 seriously. Due to the modular nature of the project, writing new test cases is
 easy and good test coverage of the codebase is an important goal. Refactoring
 the project to enable fine-grained unit testing is also an ongoing effort.
@@ -328,8 +322,9 @@ Run as for any other Rust project `cargo test --all-features`.
 
 ### Benchmarks
 
-We use a custom Rust compiler configuration conditional to guard the benchmark code. To run the
-benchmarks use: `RUSTFLAGS='--cfg=bench' cargo +nightly bench`.
+Benchmarks use [criterion](https://github.com/criterion-rs/criterion.rs) and live in the separate
+`benches/` package (its own workspace, excluded from the root workspace). See
+[`benches/README.md`](./benches/README.md) for details.
 
 ### Mutation tests
 
@@ -354,6 +349,9 @@ and in the PR description that indicates the patch was created using an LLM.
 First time contributions by way of LLM generated patches are not welcome. Thanks
 for your time, please be respectful of ours.
 
+Commit messages, PR descriptions and Github comments must be substantially written
+by a human being. PRs entirely created by automonous agents are not permitted and
+will result in an organization-wide ban of the account opening them.
 
 ## Going further
 

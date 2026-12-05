@@ -15,6 +15,7 @@ mod network_ext;
 #[cfg(feature = "std")]
 pub mod address;
 pub mod bip152;
+pub mod bip434;
 pub mod error;
 pub mod merkle_tree;
 #[cfg(feature = "std")]
@@ -50,23 +51,43 @@ use arbitrary::{Arbitrary, Unstructured};
 use encoding::{ArrayDecoder, ArrayEncoder};
 use network::{Network, TestnetVersion};
 
-#[rustfmt::skip]
+#[doc(no_inline)]
+#[rustfmt::skip]                // Keep public re-exports separate.
+pub use self::error::{
+    MagicDecoderError, ParseMagicError, ProtocolVersionDecoderError, ServiceFlagsDecoderError,
+    UnknownMagicError, UnknownNetworkError,
+};
+#[cfg(feature = "std")]
 #[doc(inline)]
 pub use self::{
-    message_filter::{FilterHash, FilterHeader},
-    network_ext::NetworkExt,
+    address::{AddrV1Message, AddrV2, AddrV2Message, Address},
+    message::{
+        AddrPayload, AddrV2Payload, CommandString, FeeFilter, HeadersMessage, InventoryPayload,
+        NetworkHeader, NetworkMessage, Ping, Pong, V1MessageHeader, V1NetworkMessage,
+        V2NetworkMessage,
+    },
+    message_network::{
+        Alert, ClientSoftwareVersion, Reject, RejectReason, UserAgent, UserAgentVersion,
+        VersionMessage,
+    },
 };
-
-#[cfg(feature = "std")]
-#[rustfmt::skip]
 #[doc(inline)]
-pub use self::address::Address;
-
-#[rustfmt::skip]                // Keep public re-exports separate.
-#[doc(no_inline)]
-pub use self::error::{
-    MagicDecoderError, ParseMagicError, ProtocolVersionDecoderError,
-    ServiceFlagsDecoderError, UnknownMagicError, UnknownNetworkError,
+pub use self::{
+    bip152::{
+        BlockTransactions, BlockTransactionsRequest, HeaderAndShortIds, PrefilledTransaction,
+        ShortId,
+    },
+    bip434::{Feature, FeatureData, FeatureId},
+    merkle_tree::{MerkleBlock, PartialMerkleTree},
+    message_blockdata::{BlockLocator, GetBlocksMessage, GetHeadersMessage, Inventory},
+    message_bloom::{BloomFlags, FilterAdd, FilterLoad},
+    message_compact_blocks::SendCmpct,
+    message_erlay::SendTxRcnCl,
+    message_filter::{
+        CFCheckpt, CFHeaders, CFilter, FilterHash, FilterHeader, GetCFCheckpt, GetCFHeaders,
+        GetCFilters,
+    },
+    network_ext::NetworkExt,
 };
 
 /// Version of the protocol as appearing in network version handshakes and some message headers.
@@ -76,6 +97,7 @@ pub use self::error::{
 /// may lead to you incorrectly banning other peers or other peers banning you.
 ///
 /// These are the features required for each version:
+/// 70017 - Support `feature` messages between `version` and `verack` message
 /// 70016 - Support receiving `wtxidrelay` message between `version` and `verack` message
 /// 70015 - Support receiving invalid compact blocks from a peer without banning them
 /// 70014 - Support compact block messages `sendcmpct`, `cmpctblock`, `getblocktxn` and `blocktxn`
@@ -90,6 +112,8 @@ pub use self::error::{
 pub struct ProtocolVersion(u32);
 
 impl ProtocolVersion {
+    /// Support `feature` messages between `version` and `verack` message
+    pub const FEATURE_VERSION: Self = Self(70017);
     /// Support receiving `wtxidrelay` message between `version` and `verack` message
     pub const WTXID_RELAY_VERSION: Self = Self(70016);
     /// Support receiving invalid compact blocks from a peer without banning them
@@ -288,11 +312,11 @@ impl ops::BitOrAssign for ServiceFlags {
 impl ops::BitXor for ServiceFlags {
     type Output = Self;
 
-    fn bitxor(mut self, rhs: Self) -> Self { self.remove(rhs) }
+    fn bitxor(self, rhs: Self) -> Self { Self(self.0 ^ rhs.0) }
 }
 
 impl ops::BitXorAssign for ServiceFlags {
-    fn bitxor_assign(&mut self, rhs: Self) { let _ = self.remove(rhs); }
+    fn bitxor_assign(&mut self, rhs: Self) { self.0 ^= rhs.0; }
 }
 
 encoding::encoder_newtype_exact! {
@@ -335,12 +359,14 @@ impl encoding::Decode for ServiceFlags {
 pub struct Magic([u8; 4]);
 
 impl Magic {
-    /// Bitcoin mainnet network magic bytes.
+    /// Bitcoin Mainnet network magic bytes.
     pub const BITCOIN: Self = Self([0xF9, 0xBE, 0xB4, 0xD9]);
     /// Bitcoin testnet3 network magic bytes.
     pub const TESTNET3: Self = Self([0x0B, 0x11, 0x09, 0x07]);
     /// Bitcoin testnet4 network magic bytes.
     pub const TESTNET4: Self = Self([0x1c, 0x16, 0x3f, 0x28]);
+    /// Bitcoin testnet5 network magic bytes, spelling `FIVE` in ASCII.
+    pub const TESTNET5: Self = Self([0x46, 0x49, 0x56, 0x45]);
     /// Bitcoin signet network magic bytes.
     pub const SIGNET: Self = Self([0x0A, 0x03, 0xCF, 0x40]);
     /// Bitcoin regtest network magic bytes.
@@ -376,6 +402,7 @@ impl TryFrom<Network> for Magic {
             Network::Bitcoin => Ok(Self::BITCOIN),
             Network::Testnet(TestnetVersion::V3) => Ok(Self::TESTNET3),
             Network::Testnet(TestnetVersion::V4) => Ok(Self::TESTNET4),
+            Network::Testnet(TestnetVersion::V5) => Ok(Self::TESTNET5),
             Network::Signet => Ok(Self::SIGNET),
             Network::Regtest => Ok(Self::REGTEST),
             Network::Testnet(_) => Err(UnknownNetworkError(network)),
@@ -391,6 +418,7 @@ impl TryFrom<Magic> for Network {
             Magic::BITCOIN => Ok(Self::Bitcoin),
             Magic::TESTNET3 => Ok(Self::Testnet(TestnetVersion::V3)),
             Magic::TESTNET4 => Ok(Self::Testnet(TestnetVersion::V4)),
+            Magic::TESTNET5 => Ok(Self::Testnet(TestnetVersion::V5)),
             Magic::SIGNET => Ok(Self::Signet),
             Magic::REGTEST => Ok(Self::Regtest),
             _ => Err(UnknownMagicError(magic)),
@@ -522,6 +550,9 @@ mod tests {
         assert_eq!(encode_to_vec(&Magic::TESTNET4), &[0x1c, 0x16, 0x3f, 0x28]);
         let magic: Magic = Network::Testnet(TestnetVersion::V4).try_into().unwrap();
         assert_eq!(encode_to_vec(&magic), &[0x1c, 0x16, 0x3f, 0x28]);
+        let magic: Magic = Network::Testnet(TestnetVersion::V5).try_into().unwrap();
+        assert_eq!(encode_to_vec(&magic), &[0x46, 0x49, 0x56, 0x45]);
+        assert_eq!(Network::try_from(magic).unwrap(), Network::Testnet(TestnetVersion::V5));
         assert_eq!(encode_to_vec(&Magic::SIGNET), &[0x0a, 0x03, 0xcf, 0x40]);
         let magic: Magic = Network::Signet.try_into().unwrap();
         assert_eq!(encode_to_vec(&magic), &[0x0a, 0x03, 0xcf, 0x40]);
@@ -570,6 +601,11 @@ mod tests {
 
         flags |= ServiceFlags::WITNESS;
         assert_eq!(flags, ServiceFlags::WITNESS);
+        assert_eq!(ServiceFlags::NONE ^ ServiceFlags::WITNESS, ServiceFlags::WITNESS);
+
+        let mut xor_flags = ServiceFlags::NETWORK;
+        xor_flags ^= ServiceFlags::WITNESS;
+        assert_eq!(xor_flags, ServiceFlags::NETWORK | ServiceFlags::WITNESS);
 
         let mut flags2 = flags | ServiceFlags::GETUTXO;
         for f in &all {

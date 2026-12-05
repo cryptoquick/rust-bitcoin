@@ -17,8 +17,7 @@ use crate::opcodes::all::{OP_CHECKSIG, OP_DUP, OP_EQUAL, OP_EQUALVERIFY, OP_HASH
 use crate::opcodes::{Opcode, OP_PUSHBYTES_2, OP_PUSHBYTES_20, OP_PUSHBYTES_32};
 use crate::prelude::{Box, ToOwned, Vec};
 use crate::script::{
-    Builder, RedeemScriptSizeError, ScriptHash, ScriptHashableTag, WScriptHash,
-    WitnessScriptSizeError,
+    Builder, RedeemScriptError, ScriptHash, ScriptHashableTag, WScriptHash, WitnessScriptSizeError,
 };
 use crate::witness_version::WitnessVersion;
 use crate::{ScriptPubKey, WitnessScript};
@@ -27,18 +26,18 @@ use crate::{ScriptPubKey, WitnessScript};
 crate::transparent_newtype! {
     /// Bitcoin script slice.
     ///
-    /// *[See also the `bitcoin::script` module](super).*
+    /// *[See also the `script` module](super).*
     ///
-    /// `Script` is a script slice, the most primitive script type. It's usually seen in its borrowed
+    /// [`Script`] is a script slice, the most primitive script type. It's usually seen in its borrowed
     /// form `&Script`. It is always encoded as a series of bytes representing the opcodes and data
     /// pushes.
     ///
     /// # Validity
     ///
-    /// `Script` does not have any validity invariants - it's essentially just a marked slice of
-    /// bytes. This is similar to [`Path`](std::path::Path) vs [`OsStr`](std::ffi::OsStr) where they
-    /// are trivially cast-able to each-other and `Path` doesn't guarantee being a usable FS path but
-    /// having a newtype still has value because of added methods, readability and basic type checking.
+    /// [`Script`] does not have any validity invariants - it's essentially just a marked slice of
+    /// bytes. This is similar to [`Path`] vs [`OsStr`] where they are trivially cast-able to each-other
+    /// and `Path` doesn't guarantee being a usable FS path but having a newtype still has value because
+    /// of added methods, readability and basic type checking.
     ///
     /// Although at least data pushes could be checked not to overflow the script, bad scripts are
     /// allowed to be in a transaction (outputs just become unspendable) and there even are such
@@ -48,8 +47,9 @@ crate::transparent_newtype! {
     ///
     /// Slicing is similar to how `str` works: some ranges may be incorrect and indexing by
     /// `usize` is not supported. However, as opposed to `std`, we have no way of checking
-    /// correctness without causing linear complexity so there are **no panics on invalid
-    /// ranges!** If you supply an invalid range, you'll get a garbled script.
+    /// correctness without causing linear complexity so there are **no panics on ranges that
+    /// are not at an instruction boundary!** If you supply such a range, you'll get a garbled
+    /// script. As with slices, a range that is out of bounds does panic.
     ///
     /// The range is considered valid if it's at a boundary of instruction. Care must be taken
     /// especially with push operations because you could get a reference to arbitrary
@@ -77,14 +77,16 @@ crate::transparent_newtype! {
     ///
     /// * [CScript definition](https://github.com/bitcoin/bitcoin/blob/d492dc1cdaabdc52b0766bf4cba4bd73178325d0/src/script/script.h#L410)
     ///
+    /// [`Path`]: std::path::Path
+    /// [`OsStr`]: std::ffi::OsStr
     #[derive(PartialOrd, Ord, PartialEq, Eq, Hash)]
     pub struct Script<T>(PhantomData<T>, [u8]);
 
     impl<T> Script<T> {
-        /// Treat byte slice as `Script`
+        /// Treats a byte slice as a [`Script`].
         pub const fn from_bytes(bytes: &_) -> &Self;
 
-        /// Treat mutable byte slice as `Script`
+        /// Treats a mutable byte slice as a [`Script`].
         pub fn from_bytes_mut(bytes: &mut _) -> &mut Self;
 
         pub(crate) fn from_boxed_bytes(bytes: Box<_>) -> Box<Self>;
@@ -103,6 +105,14 @@ impl<T> ToOwned for Script<T> {
 
     #[inline]
     fn to_owned(&self) -> Self::Owned { ScriptBuf::from_bytes(self.to_vec()) }
+}
+
+#[cfg(feature = "alloc")]
+impl<T> Clone for Box<Script<T>> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Script::from_boxed_bytes(self.as_bytes().to_owned().into_boxed_slice())
+    }
 }
 
 impl<T> Script<T> {
@@ -136,7 +146,9 @@ impl<T> Script<T> {
     /// Consensus encodes the script as lower-case hex.
     ///
     /// Consensus encoding includes a length prefix. To hex encode without the length prefix use
-    /// `to_hex_string_no_length_prefix`.
+    /// [`to_hex_string_no_length_prefix`].
+    ///
+    /// [`to_hex_string_no_length_prefix`]: Self::to_hex_string_no_length_prefix
     #[cfg(feature = "alloc")]
     #[cfg(feature = "hex")]
     pub fn to_hex_string_prefixed(&self) -> String {
@@ -149,7 +161,9 @@ impl<T> Script<T> {
     /// Encodes the script as lower-case hex.
     ///
     /// This is **not** consensus encoding. The returned hex string will not include the length
-    /// prefix. See `to_hex_string_prefixed`.
+    /// prefix. See [`to_hex_string_prefixed`].
+    ///
+    /// [`to_hex_string_prefixed`]: Self::to_hex_string_prefixed
     #[cfg(feature = "alloc")]
     #[cfg(feature = "hex")]
     pub fn to_hex_string_no_length_prefix(&self) -> String {
@@ -166,7 +180,9 @@ impl<T> Script<T> {
     #[inline]
     pub const fn is_empty(&self) -> bool { self.as_bytes().is_empty() }
 
-    /// Converts a [`Box<Script>`](Box) into a [`ScriptBuf`] without copying or allocating.
+    /// Converts a [`Box<Script>`] into a [`ScriptBuf`] without copying or allocating.
+    ///
+    /// [`Box<Script>`]: Box
     #[must_use]
     #[inline]
     pub fn into_script_buf(self: Box<Self>) -> ScriptBuf<T> {
@@ -190,7 +206,7 @@ impl<T> Script<T> {
     #[deprecated(since = "1.0.0-rc.0", note = "use `format!(\"{var:x}\")` instead")]
     pub fn to_hex(&self) -> alloc::string::String { alloc::format!("{:x}", self) }
 
-    /// Constructs a new script builder
+    /// Constructs a new script builder.
     pub fn builder() -> Builder<T> { Builder::new() }
 
     /// Returns witness version of the script, if any.
@@ -285,7 +301,7 @@ impl ScriptPubKey {
             && self.as_bytes()[2..] == P2A_PROGRAM
     }
 
-    /// Check if this is a consensus-valid `OP_RETURN` output.
+    /// Checks whether this is a consensus-valid `OP_RETURN` output.
     ///
     /// To validate if the `OP_RETURN` obeys Bitcoin Core's current standardness policy, use
     /// `bitcoin::ScriptPubKeyExt::is_standard_op_return()` instead.
@@ -296,7 +312,7 @@ impl ScriptPubKey {
 }
 
 impl WitnessScript {
-    /// Returns 256-bit hash of the script for P2WSH outputs.
+    /// Returns the 256-bit hash of the script for P2WSH outputs.
     ///
     /// # Errors
     ///
@@ -308,13 +324,13 @@ impl WitnessScript {
 }
 
 impl<T: ScriptHashableTag> Script<T> {
-    /// Returns 160-bit hash of the script for P2SH outputs.
+    /// Returns the 160-bit hash of the script for P2SH outputs.
     ///
     /// # Errors
     ///
-    /// Returns an error if the script exceeds 520 bytes.
+    /// Returns an error if the script exceeds 520 bytes or is a SegWit version 1+ witness program.
     #[inline]
-    pub fn script_hash(&self) -> Result<ScriptHash, RedeemScriptSizeError> {
+    pub fn script_hash(&self) -> Result<ScriptHash, RedeemScriptError> {
         ScriptHash::from_script(self)
     }
 }
@@ -353,6 +369,7 @@ macro_rules! delegate_index {
                 type Output = Self;
 
                 #[inline]
+                #[track_caller]
                 fn index(&self, index: $type) -> &Self::Output {
                     Self::from_bytes(&self.as_bytes()[index])
                 }

@@ -25,8 +25,11 @@
 #[cfg(feature = "alloc")]
 use core::fmt;
 
+use sealed::Token;
+
 #[cfg(feature = "alloc")]
 use super::ParseAmountError;
+use crate::{Amount, SignedAmount};
 
 #[cfg(feature = "alloc")]
 struct DisplayFullError(ParseAmountError);
@@ -49,7 +52,35 @@ impl fmt::Display for DisplayFullError {
 #[cfg(feature = "alloc")]
 #[cfg(not(feature = "std"))]
 impl fmt::Display for DisplayFullError {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { fmt::Display::fmt(&self.0, f) }
+}
+
+/// Amount types accepted by [`as_sat`], [`as_btc`] and [`as_str`].
+pub trait AmountOps: TryFrom<SignedAmount> + Into<SignedAmount> + Copy + sealed::AmountOps {}
+
+impl AmountOps for Amount {}
+impl AmountOps for SignedAmount {}
+
+#[allow(private_interfaces)]
+mod sealed {
+    use crate::{Amount, SignedAmount};
+
+    pub trait AmountOps {
+        #[doc(hidden)]
+        fn is_signed(token: Token) -> bool;
+    }
+
+    impl AmountOps for Amount {
+        fn is_signed(_: Token) -> bool { false }
+    }
+
+    impl AmountOps for SignedAmount {
+        fn is_signed(_: Token) -> bool { true }
+    }
+
+    #[doc(hidden)]
+    pub(super) struct Token;
 }
 
 pub mod as_sat {
@@ -60,79 +91,157 @@ pub mod as_sat {
     //! [`Amount`]: crate::Amount
     //! [`SignedAmount`]: crate::SignedAmount
 
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use core::fmt;
+    use core::marker::PhantomData;
 
+    use serde::{Deserializer, Serialize, Serializer};
+
+    use super::AmountOps;
     use crate::SignedAmount;
 
     #[inline]
     pub fn serialize<A, S: Serializer>(a: &A, s: S) -> Result<S::Ok, S::Error>
     where
-        A: Into<SignedAmount> + Copy,
+        A: AmountOps,
     {
-        let amount: SignedAmount = (*a).into();
-        i64::serialize(&amount.to_sat(), s)
+        let sat = (*a).into().to_sat();
+        if A::is_signed(super::Token) {
+            i64::serialize(&sat, s)
+        } else {
+            u64::serialize(&(sat as u64), s)
+        }
     }
 
     #[inline]
     pub fn deserialize<'d, A, D: Deserializer<'d>>(d: D) -> Result<A, D::Error>
     where
-        A: TryFrom<SignedAmount>,
-        <A as TryFrom<SignedAmount>>::Error: core::fmt::Display,
+        A: AmountOps,
     {
-        let sat = i64::deserialize(d)?;
-        let amount = SignedAmount::from_sat(sat).map_err(serde::de::Error::custom)?;
+        fn expecting<T: AmountOps>() -> &'static str {
+            if T::is_signed(super::Token) {
+                "an integer between -2100000000000000 and 2100000000000000 inclusive"
+            } else {
+                "an integer between 0 and 2100000000000000 inclusive"
+            }
+        }
 
-        A::try_from(amount).map_err(serde::de::Error::custom)
+        // We use custom visitor to have better control over error messages
+        struct Visitor<T>(PhantomData<fn() -> T>);
+
+        impl<'de, T> serde::de::Visitor<'de> for Visitor<T>
+        where
+            T: AmountOps,
+        {
+            type Value = T;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str(expecting::<T>())
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Self::Value, E> {
+                fn range_error<T, E1, E2: serde::de::Error>(value: i64) -> impl FnOnce(E1) -> E2
+                where
+                    T: AmountOps,
+                {
+                    move |_| {
+                        let unexpected = serde::de::Unexpected::Signed(value);
+                        E2::invalid_value(unexpected, &expecting::<T>())
+                    }
+                }
+
+                SignedAmount::from_sat(value)
+                    .map_err(range_error::<T, _, _>(value))?
+                    .try_into()
+                    .map_err(range_error::<T, _, _>(value))
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Self::Value, E> {
+                fn range_error<T, E1, E2: serde::de::Error>(value: u64) -> impl FnOnce(E1) -> E2
+                where
+                    T: AmountOps,
+                {
+                    move |_| {
+                        let unexpected = serde::de::Unexpected::Unsigned(value);
+                        E2::invalid_value(unexpected, &expecting::<T>())
+                    }
+                }
+
+                let signed = i64::try_from(value).map_err(range_error::<T, _, _>(value))?;
+                SignedAmount::from_sat(signed)
+                    .map_err(range_error::<T, _, _>(value))?
+                    .try_into()
+                    .map_err(range_error::<T, _, _>(value))
+            }
+        }
+        if A::is_signed(super::Token) {
+            d.deserialize_i64(Visitor(PhantomData))
+        } else {
+            d.deserialize_u64(Visitor(PhantomData))
+        }
     }
 
     pub mod opt {
-        //! Serialize and deserialize `Option<Amount>` and `Option<SignedAmount>` as real numbers
-        //! denominated in satoshi.
+        //! Serialize and deserialize [`Option<Amount>`] and [`Option<SignedAmount>`] as real
+        //! numbers denominated in satoshi.
         //!
         //! Use with `#[serde(default, with = "amount::serde::as_sat::opt")]`.
 
         use core::fmt;
         use core::marker::PhantomData;
 
-        use serde::{de, Deserializer, Serializer};
+        use serde::{de, Deserializer, Serialize, Serializer};
 
+        use crate::amount::serde::AmountOps;
         use crate::SignedAmount;
 
         #[inline]
         #[allow(clippy::ref_option)] // API forced by serde.
         pub fn serialize<A, S: Serializer>(a: &Option<A>, s: S) -> Result<S::Ok, S::Error>
         where
-            A: Into<SignedAmount> + Copy,
+            A: AmountOps,
         {
-            match *a {
-                Some(a) => {
-                    let amount: SignedAmount = a.into();
-                    s.serialize_some(&amount.to_sat())
-                }
-                None => s.serialize_none(),
+            let sat = a.map(Into::into).map(SignedAmount::to_sat);
+            if A::is_signed(super::super::Token) {
+                sat.serialize(s)
+            } else {
+                sat.map(|sat| sat as u64).serialize(s)
             }
         }
 
         pub fn deserialize<'d, A, D: Deserializer<'d>>(d: D) -> Result<Option<A>, D::Error>
         where
-            A: TryFrom<SignedAmount>,
-            <A as TryFrom<SignedAmount>>::Error: core::fmt::Display,
+            A: AmountOps,
         {
+            fn expecting<T: AmountOps>() -> &'static str {
+                if T::is_signed(super::super::Token) {
+                    "an optional integer between -2100000000000000 and 2100000000000000 inclusive"
+                } else {
+                    "an optional integer between 0 and 2100000000000000 inclusive"
+                }
+            }
+
             struct VisitOptAmt<X>(PhantomData<X>);
 
             impl<'de, X> de::Visitor<'de> for VisitOptAmt<X>
             where
-                X: TryFrom<SignedAmount>,
-                <X as TryFrom<SignedAmount>>::Error: core::fmt::Display,
+                X: AmountOps,
             {
                 type Value = Option<X>;
 
                 fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                    write!(formatter, "an Option<i64>")
+                    formatter.write_str(expecting::<X>())
                 }
 
                 #[inline]
                 fn visit_none<E>(self) -> Result<Self::Value, E>
+                where
+                    E: de::Error,
+                {
+                    Ok(None)
+                }
+
+                #[inline]
+                fn visit_unit<E>(self) -> Result<Self::Value, E>
                 where
                     E: de::Error,
                 {
@@ -153,10 +262,13 @@ pub mod as_sat {
 
     #[cfg(feature = "alloc")]
     pub mod vec {
-        //! Serialize and deserialize `Vec<Amount>` and `Vec<SignedAmount>` as real numbers
+        //! Serialize and deserialize [`Vec<Amount>`] and [`Vec<SignedAmount>`] as real numbers
         //! denominated in satoshi.
         //!
         //! Use with `#[serde(with = "amount::serde::as_sat::vec")]`.
+        //!
+        //! [`Vec<Amount>`]: crate::Amount
+        //! [`Vec<SignedAmount>`]: crate::SignedAmount
 
         use alloc::vec::Vec;
         use core::fmt;
@@ -165,47 +277,63 @@ pub mod as_sat {
         use serde::de::{self, SeqAccess};
         use serde::{Deserialize, Deserializer, Serializer};
 
+        use crate::amount::serde::AmountOps;
         use crate::SignedAmount;
 
+        #[inline]
         pub fn serialize<A, S: Serializer>(a: &[A], s: S) -> Result<S::Ok, S::Error>
         where
-            A: Into<SignedAmount> + Copy,
+            A: AmountOps,
         {
-            s.collect_seq(a.iter().map(|amount| {
-                let signed_amount: SignedAmount = (*amount).into();
-                signed_amount.to_sat()
-            }))
+            let sats = a.iter().map(|&amount| amount.into()).map(SignedAmount::to_sat);
+            if A::is_signed(super::super::Token) {
+                s.collect_seq(sats)
+            } else {
+                s.collect_seq(sats.map(|sat| sat as u64))
+            }
         }
 
         pub fn deserialize<'d, A, D: Deserializer<'d>>(d: D) -> Result<Vec<A>, D::Error>
         where
-            A: TryFrom<SignedAmount>,
-            <A as TryFrom<SignedAmount>>::Error: core::fmt::Display,
+            A: AmountOps,
         {
+            fn expecting<T: AmountOps>() -> &'static str {
+                if T::is_signed(super::super::Token) {
+                    "an sequence of integers between -2100000000000000 and 2100000000000000 inclusive"
+                } else {
+                    "an sequence of integers between 0 and 2100000000000000 inclusive"
+                }
+            }
+
             struct VisitVec<X>(PhantomData<X>);
 
             impl<'de, X> de::Visitor<'de> for VisitVec<X>
             where
-                X: TryFrom<SignedAmount>,
-                <X as TryFrom<SignedAmount>>::Error: core::fmt::Display,
+                X: AmountOps,
             {
                 type Value = Vec<X>;
 
                 fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                    write!(f, "a sequence of i64")
+                    f.write_str(expecting::<X>())
                 }
 
                 fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
                 where
                     A: SeqAccess<'de>,
                 {
-                    #[derive(Deserialize)]
-                    #[serde(transparent)]
-                    struct Wrapper(#[serde(with = "super")] SignedAmount);
+                    struct Wrapper<T: AmountOps>(T);
 
-                    let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
-                    while let Some(wrapped) = seq.next_element::<Wrapper>()? {
-                        out.push(X::try_from(wrapped.0).map_err(de::Error::custom)?);
+                    impl<'de, T: AmountOps> Deserialize<'de> for Wrapper<T> {
+                        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                            super::deserialize(d).map(Wrapper)
+                        }
+                    }
+
+                    let mut out = Vec::with_capacity(internals::serde::cautious_size_hint::<X>(
+                        seq.size_hint(),
+                    ));
+                    while let Some(wrapped) = seq.next_element::<Wrapper<X>>()? {
+                        out.push(wrapped.0);
                     }
                     Ok(out)
                 }
@@ -227,13 +355,13 @@ pub mod as_btc {
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use super::DisplayFullError;
+    use super::{AmountOps, DisplayFullError};
     use crate::amount::{Denomination, SignedAmount};
 
     #[inline]
     pub fn serialize<A, S: Serializer>(a: &A, s: S) -> Result<S::Ok, S::Error>
     where
-        A: Into<SignedAmount> + Copy,
+        A: AmountOps,
     {
         let amount: SignedAmount = (*a).into();
         f64::serialize(&amount.to_float_in(Denomination::Bitcoin), s)
@@ -242,8 +370,8 @@ pub mod as_btc {
     #[inline]
     pub fn deserialize<'d, A, D: Deserializer<'d>>(d: D) -> Result<A, D::Error>
     where
-        A: TryFrom<SignedAmount>,
-        <A as TryFrom<SignedAmount>>::Error: core::fmt::Display,
+        A: AmountOps,
+        A::Error: core::fmt::Display,
     {
         let btc = f64::deserialize(d)?;
         let amount = SignedAmount::from_btc(btc)
@@ -254,44 +382,42 @@ pub mod as_btc {
     }
 
     pub mod opt {
-        //! Serialize and deserialize `Option<Amount>` and `Option<SignedAmount>` as JSON numbers
-        //! denominated in BTC.
+        //! Serialize and deserialize [`Option<Amount>`] and [`Option<SignedAmount>`] as JSON
+        //! numbers denominated in BTC.
         //!
         //! Use with `#[serde(default, with = "amount::serde::as_btc::opt")]`.
 
         use core::fmt;
         use core::marker::PhantomData;
 
-        use serde::{de, Deserializer, Serialize, Serializer};
+        use serde::{de, Deserializer, Serializer};
 
-        use crate::amount::{Denomination, SignedAmount};
+        use crate::amount::serde::AmountOps;
+        use crate::amount::Denomination;
 
         #[inline]
         #[allow(clippy::ref_option)] // API forced by serde.
         pub fn serialize<A, S: Serializer>(a: &Option<A>, s: S) -> Result<S::Ok, S::Error>
         where
-            A: Into<SignedAmount> + Copy,
+            A: AmountOps,
         {
-            match *a {
-                Some(a) => {
-                    let amount: SignedAmount = a.into();
-                    f64::serialize(&amount.to_float_in(Denomination::Bitcoin), s)
-                }
+            match a.map(Into::into).map(|amt| amt.to_float_in(Denomination::Bitcoin)) {
+                Some(a) => s.serialize_some(&a),
                 None => s.serialize_none(),
             }
         }
 
         pub fn deserialize<'d, A, D: Deserializer<'d>>(d: D) -> Result<Option<A>, D::Error>
         where
-            A: TryFrom<SignedAmount>,
-            <A as TryFrom<SignedAmount>>::Error: core::fmt::Display,
+            A: AmountOps,
+            A::Error: core::fmt::Display,
         {
             struct VisitOptAmt<X>(PhantomData<X>);
 
             impl<'de, X> de::Visitor<'de> for VisitOptAmt<X>
             where
-                X: TryFrom<SignedAmount>,
-                <X as TryFrom<SignedAmount>>::Error: core::fmt::Display,
+                X: AmountOps,
+                X::Error: core::fmt::Display,
             {
                 type Value = Option<X>;
 
@@ -301,6 +427,14 @@ pub mod as_btc {
 
                 #[inline]
                 fn visit_none<E>(self) -> Result<Self::Value, E>
+                where
+                    E: de::Error,
+                {
+                    Ok(None)
+                }
+
+                #[inline]
+                fn visit_unit<E>(self) -> Result<Self::Value, E>
                 where
                     E: de::Error,
                 {
@@ -320,10 +454,13 @@ pub mod as_btc {
     }
 
     pub mod vec {
-        //! Serialize and deserialize `Vec<Amount>` and `Vec<SignedAmount>` as JSON numbers
+        //! Serialize and deserialize [`Vec<Amount>`] and [`Vec<SignedAmount>`] as JSON numbers
         //! denominated in BTC.
         //!
         //! Use with `#[serde(with = "amount::serde::as_btc::vec")]`.
+        //!
+        //! [`Vec<Amount>`]: crate::Amount
+        //! [`Vec<SignedAmount>`]: crate::SignedAmount
 
         use alloc::vec::Vec;
         use core::fmt;
@@ -332,11 +469,13 @@ pub mod as_btc {
         use serde::de::{self, SeqAccess};
         use serde::{Deserialize, Deserializer, Serializer};
 
+        use crate::amount::serde::AmountOps;
         use crate::amount::{Denomination, SignedAmount};
 
+        #[inline]
         pub fn serialize<A, S: Serializer>(a: &[A], s: S) -> Result<S::Ok, S::Error>
         where
-            A: Into<SignedAmount> + Copy,
+            A: AmountOps,
         {
             s.collect_seq(a.iter().map(|amount| {
                 let signed_amount: SignedAmount = (*amount).into();
@@ -346,15 +485,15 @@ pub mod as_btc {
 
         pub fn deserialize<'d, A, D: Deserializer<'d>>(d: D) -> Result<Vec<A>, D::Error>
         where
-            A: TryFrom<SignedAmount>,
-            <A as TryFrom<SignedAmount>>::Error: core::fmt::Display,
+            A: AmountOps,
+            A::Error: core::fmt::Display,
         {
             struct VisitVec<X>(PhantomData<X>);
 
             impl<'de, X> de::Visitor<'de> for VisitVec<X>
             where
-                X: TryFrom<SignedAmount>,
-                <X as TryFrom<SignedAmount>>::Error: core::fmt::Display,
+                X: AmountOps,
+                X::Error: core::fmt::Display,
             {
                 type Value = Vec<X>;
 
@@ -366,11 +505,17 @@ pub mod as_btc {
                 where
                     A: SeqAccess<'de>,
                 {
-                    #[derive(Deserialize)]
-                    #[serde(transparent)]
-                    struct Wrapper(#[serde(with = "super")] SignedAmount);
+                    struct Wrapper(SignedAmount);
 
-                    let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                    impl<'de> Deserialize<'de> for Wrapper {
+                        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                            super::deserialize(d).map(Wrapper)
+                        }
+                    }
+
+                    let mut out = Vec::with_capacity(internals::serde::cautious_size_hint::<X>(
+                        seq.size_hint(),
+                    ));
                     while let Some(wrapped) = seq.next_element::<Wrapper>()? {
                         out.push(X::try_from(wrapped.0).map_err(de::Error::custom)?);
                     }
@@ -396,13 +541,13 @@ pub mod as_str {
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use super::DisplayFullError;
+    use super::{AmountOps, DisplayFullError};
     use crate::amount::{Denomination, SignedAmount};
 
     #[inline]
     pub fn serialize<A, S: Serializer>(a: &A, s: S) -> Result<S::Ok, S::Error>
     where
-        A: Into<SignedAmount> + Copy,
+        A: AmountOps,
     {
         let amount: SignedAmount = (*a).into();
         str::serialize(&amount.to_string_in(Denomination::Bitcoin), s)
@@ -411,8 +556,8 @@ pub mod as_str {
     #[inline]
     pub fn deserialize<'d, A, D: Deserializer<'d>>(d: D) -> Result<A, D::Error>
     where
-        A: TryFrom<SignedAmount>,
-        <A as TryFrom<SignedAmount>>::Error: core::fmt::Display,
+        A: AmountOps,
+        A::Error: core::fmt::Display,
     {
         let btc = String::deserialize(d)?;
         let amount = SignedAmount::from_str_in(&btc, Denomination::Bitcoin)
@@ -423,44 +568,42 @@ pub mod as_str {
     }
 
     pub mod opt {
-        //! Serialize and deserialize `Option<Amount>` and `Option<SignedAmount>` as a JSON string
-        //! denominated in BTC.
+        //! Serialize and deserialize [`Option<Amount>`] and [`Option<SignedAmount>`] as a JSON
+        //! string denominated in BTC.
         //!
         //! Use with `#[serde(default, with = "amount::serde::as_str::opt")]`.
 
         use core::fmt;
         use core::marker::PhantomData;
 
-        use serde::{de, Deserializer, Serialize, Serializer};
+        use serde::{de, Deserializer, Serializer};
 
-        use crate::amount::{Denomination, SignedAmount};
+        use crate::amount::serde::AmountOps;
+        use crate::amount::Denomination;
 
         #[inline]
         #[allow(clippy::ref_option)] // API forced by serde.
         pub fn serialize<A, S: Serializer>(a: &Option<A>, s: S) -> Result<S::Ok, S::Error>
         where
-            A: Into<SignedAmount> + Copy,
+            A: AmountOps,
         {
-            match *a {
-                Some(a) => {
-                    let amount: SignedAmount = a.into();
-                    str::serialize(&amount.to_string_in(Denomination::Bitcoin), s)
-                }
+            match a.map(Into::into).map(|amt| amt.to_string_in(Denomination::Bitcoin)) {
+                Some(a) => s.serialize_some(&a),
                 None => s.serialize_none(),
             }
         }
 
         pub fn deserialize<'d, A, D: Deserializer<'d>>(d: D) -> Result<Option<A>, D::Error>
         where
-            A: TryFrom<SignedAmount>,
-            <A as TryFrom<SignedAmount>>::Error: core::fmt::Display,
+            A: AmountOps,
+            A::Error: core::fmt::Display,
         {
             struct VisitOptAmt<X>(PhantomData<X>);
 
             impl<'de, X> de::Visitor<'de> for VisitOptAmt<X>
             where
-                X: TryFrom<SignedAmount>,
-                <X as TryFrom<SignedAmount>>::Error: core::fmt::Display,
+                X: AmountOps,
+                X::Error: core::fmt::Display,
             {
                 type Value = Option<X>;
 
@@ -470,6 +613,14 @@ pub mod as_str {
 
                 #[inline]
                 fn visit_none<E>(self) -> Result<Self::Value, E>
+                where
+                    E: de::Error,
+                {
+                    Ok(None)
+                }
+
+                #[inline]
+                fn visit_unit<E>(self) -> Result<Self::Value, E>
                 where
                     E: de::Error,
                 {
@@ -489,10 +640,13 @@ pub mod as_str {
     }
 
     pub mod vec {
-        //! Serialize and deserialize `Vec<Amount>` and `Vec<SignedAmount>` as JSON strings
+        //! Serialize and deserialize [`Vec<Amount>`] and [`Vec<SignedAmount>`] as JSON strings
         //! denominated in BTC.
         //!
         //! Use with `#[serde(with = "amount::serde::as_str::vec")]`.
+        //!
+        //! [`Vec<Amount>`]: crate::Amount
+        //! [`Vec<SignedAmount>`]: crate::SignedAmount
 
         use alloc::vec::Vec;
         use core::fmt;
@@ -501,11 +655,13 @@ pub mod as_str {
         use serde::de::{self, SeqAccess};
         use serde::{Deserialize, Deserializer, Serializer};
 
+        use crate::amount::serde::AmountOps;
         use crate::amount::{Denomination, SignedAmount};
 
+        #[inline]
         pub fn serialize<A, S: Serializer>(a: &[A], s: S) -> Result<S::Ok, S::Error>
         where
-            A: Into<SignedAmount> + Copy,
+            A: AmountOps,
         {
             s.collect_seq(a.iter().map(|amount| {
                 let signed_amount: SignedAmount = (*amount).into();
@@ -515,15 +671,15 @@ pub mod as_str {
 
         pub fn deserialize<'d, A, D: Deserializer<'d>>(d: D) -> Result<Vec<A>, D::Error>
         where
-            A: TryFrom<SignedAmount>,
-            <A as TryFrom<SignedAmount>>::Error: core::fmt::Display,
+            A: AmountOps,
+            A::Error: core::fmt::Display,
         {
             struct VisitVec<X>(PhantomData<X>);
 
             impl<'de, X> de::Visitor<'de> for VisitVec<X>
             where
-                X: TryFrom<SignedAmount>,
-                <X as TryFrom<SignedAmount>>::Error: core::fmt::Display,
+                X: AmountOps,
+                X::Error: core::fmt::Display,
             {
                 type Value = Vec<X>;
 
@@ -535,11 +691,17 @@ pub mod as_str {
                 where
                     A: SeqAccess<'de>,
                 {
-                    #[derive(Deserialize)]
-                    #[serde(transparent)]
-                    struct Wrapper(#[serde(with = "super")] SignedAmount);
+                    struct Wrapper(SignedAmount);
 
-                    let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                    impl<'de> Deserialize<'de> for Wrapper {
+                        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                            super::deserialize(d).map(Wrapper)
+                        }
+                    }
+
+                    let mut out = Vec::with_capacity(internals::serde::cautious_size_hint::<X>(
+                        seq.size_hint(),
+                    ));
                     while let Some(wrapped) = seq.next_element::<Wrapper>()? {
                         out.push(X::try_from(wrapped.0).map_err(de::Error::custom)?);
                     }

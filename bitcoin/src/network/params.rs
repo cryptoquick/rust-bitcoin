@@ -129,6 +129,8 @@ pub static TESTNET: Params = Params::TESTNET3;
 pub static TESTNET3: Params = Params::TESTNET3;
 /// The testnet4 parameters.
 pub static TESTNET4: Params = Params::TESTNET4;
+/// The testnet5 parameters.
+pub static TESTNET5: Params = Params::TESTNET5;
 /// The signet parameters.
 pub static SIGNET: Params = Params::SIGNET;
 /// The regtest parameters.
@@ -147,7 +149,7 @@ impl Params {
         bip65_height: BlockHeight::from_u32(388381), // 000000000000000004c2b624ed5d7756c508d90fd0da2c7c679febfa6c4735f0
         bip66_height: BlockHeight::from_u32(363725), // 00000000000000000379eaa19dce8c9b722d46ae6a57c2f1a988119488b50931
         enforce_bip94: false,
-        rule_change_activation_threshold: BlockHeightInterval::from_u32(1916), // 95%
+        rule_change_activation_threshold: BlockHeightInterval::from_u32(1815), // 90%
         miner_confirmation_window: BlockHeightInterval::from_u32(2016),
         pow_limit: Target::MAX_ATTAINABLE_MAINNET,
         max_attainable_target: Target::MAX_ATTAINABLE_MAINNET,
@@ -212,6 +214,18 @@ impl Params {
         no_pow_retargeting: false,
     };
 
+    /// The testnet5 parameters.
+    pub const TESTNET5: Self = Self {
+        network: Network::Testnet(TestnetVersion::V5),
+        bip34_height: BlockHeight::from_u32(1),
+        bip65_height: BlockHeight::from_u32(1),
+        bip66_height: BlockHeight::from_u32(1),
+        rule_change_activation_threshold: BlockHeightInterval::from_u32(1512), // 75%
+        pow_limit: Target::MAX_ATTAINABLE_TESTNET5,
+        max_attainable_target: Target::MAX_ATTAINABLE_TESTNET5,
+        ..Self::MAINNET
+    };
+
     /// The signet parameters.
     pub const SIGNET: Self = Self {
         network: Network::Signet,
@@ -220,7 +234,7 @@ impl Params {
         bip65_height: BlockHeight::from_u32(1),
         bip66_height: BlockHeight::from_u32(1),
         enforce_bip94: false,
-        rule_change_activation_threshold: BlockHeightInterval::from_u32(1916), // 95%
+        rule_change_activation_threshold: BlockHeightInterval::from_u32(1815), // 90%
         miner_confirmation_window: BlockHeightInterval::from_u32(2016),
         pow_limit: Target::MAX_ATTAINABLE_SIGNET,
         max_attainable_target: Target::MAX_ATTAINABLE_SIGNET,
@@ -233,17 +247,17 @@ impl Params {
     /// The regtest parameters.
     pub const REGTEST: Self = Self {
         network: Network::Regtest,
-        bip16_time: 1333238400,                         // Apr 1 2012
-        bip34_height: BlockHeight::from_u32(100000000), // not activated on regtest
-        bip65_height: BlockHeight::from_u32(1351),
-        bip66_height: BlockHeight::from_u32(1251), // used only in rpc tests
+        bip16_time: 1333238400,                 // Apr 1 2012
+        bip34_height: BlockHeight::from_u32(1), // Always active unless overridden
+        bip65_height: BlockHeight::from_u32(1), // Always active unless overridden
+        bip66_height: BlockHeight::from_u32(1), // Always active unless overridden
         enforce_bip94: false,
         rule_change_activation_threshold: BlockHeightInterval::from_u32(108), // 75%
         miner_confirmation_window: BlockHeightInterval::from_u32(144),
         pow_limit: Target::MAX_ATTAINABLE_REGTEST,
         max_attainable_target: Target::MAX_ATTAINABLE_REGTEST,
-        pow_target_spacing: 10 * 60,            // 10 minutes.
-        pow_target_timespan: 14 * 24 * 60 * 60, // 2 weeks.
+        pow_target_spacing: 10 * 60,       // 10 minutes.
+        pow_target_timespan: 24 * 60 * 60, // one day.
         allow_min_difficulty_blocks: true,
         no_pow_retargeting: true,
     };
@@ -254,6 +268,7 @@ impl Params {
             Network::Bitcoin => Self::MAINNET,
             Network::Testnet(TestnetVersion::V3) => Self::TESTNET3,
             Network::Testnet(TestnetVersion::V4) => Self::TESTNET4,
+            Network::Testnet(TestnetVersion::V5) => Self::TESTNET5,
             Network::Testnet(_) => Self::TESTNET3,
             Network::Signet => Self::SIGNET,
             Network::Regtest => Self::REGTEST,
@@ -288,4 +303,17 @@ impl AsRef<Self> for Params {
 
 impl AsRef<Params> for Network {
     fn as_ref(&self) -> &Params { Self::params(*self) }
+}
+
+#[cfg(test)]
+mod testnet5_tests {
+    use super::*;
+
+    #[test]
+    fn proof_of_work_parameters() {
+        let params = Params::new(Network::Testnet(TestnetVersion::V5));
+        assert_eq!(params.max_attainable_target.to_compact_lossy().to_consensus_u32(), 0x1a0fffff);
+        assert!(!params.allow_min_difficulty_blocks);
+        assert!(!params.no_pow_retargeting);
+    }
 }

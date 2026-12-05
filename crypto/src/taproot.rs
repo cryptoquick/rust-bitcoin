@@ -63,7 +63,7 @@ impl Signature {
             // per BIP-341: if the sig is 65 bytes long, return Fail if sig[64] = 0x00
             // https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki#taproot-key-path-spending-signature-validation
             if sighash_type == TapSighashType::Default {
-                return Err(SigFromSliceError::SighashType(InvalidSighashTypeError(0)));
+                return Err(InvalidSighashTypeError(0)).map_err(SigFromSliceError::SighashType);
             }
             let signature = secp256k1::schnorr::Signature::from_byte_array(*signature);
             Ok(Self { signature, sighash_type })
@@ -200,7 +200,8 @@ impl SerializedSignature {
     #[cfg(feature = "hex")]
     fn fmt_internal(&self, f: &mut fmt::Formatter, case: hex::Case) -> fmt::Result {
         if self.is_default() {
-            hex::fmt_hex_exact!(f, MAX_LEN - 1, self, case)
+            // 64 is the default width (no extra flag byte).
+            hex::fmt_hex_exact!(f, 64, self, case)
         } else {
             hex::fmt_hex_exact!(f, MAX_LEN, self, case)
         }
@@ -224,7 +225,7 @@ impl SerializedSignature {
     /// Gets the hex representation of this type.
     #[cfg(feature = "hex")]
     #[cfg(feature = "alloc")]
-    #[deprecated(since = "TBD", note = "use `format!(\"{var:x}\")` instead")]
+    #[deprecated(since = "0.4.0", note = "use `format!(\"{var:x}\")` instead")]
     pub fn to_hex(&self) -> String { alloc::format!("{:x}", self) }
 }
 
@@ -482,8 +483,9 @@ pub mod error {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
                 Self::SighashType(ref e) => write_err!(f, "sighash"; e),
-                Self::InvalidSignatureSize(sz) =>
-                    write!(f, "invalid Taproot signature size: {}", sz),
+                Self::InvalidSignatureSize(sz) => {
+                    write!(f, "invalid Taproot signature size: {}", sz)
+                }
             }
         }
     }

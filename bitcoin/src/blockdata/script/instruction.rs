@@ -14,7 +14,7 @@ pub enum Instruction<'a> {
     Op(Opcode),
 }
 
-impl Instruction<'_> {
+impl<'a> Instruction<'a> {
     /// Returns the opcode if the instruction is not a data push.
     pub fn opcode(&self) -> Option<Opcode> {
         match self {
@@ -24,8 +24,8 @@ impl Instruction<'_> {
     }
 
     /// Returns the pushed bytes if the instruction is a data push.
-    pub fn push_bytes(&self) -> Option<&PushBytes> {
-        match self {
+    pub fn push_bytes(&self) -> Option<&'a PushBytes> {
+        match *self {
             Instruction::Op(_) => None,
             Instruction::PushBytes(bytes) => Some(bytes),
         }
@@ -128,7 +128,11 @@ impl<'a> Instructions<'a> {
         len: PushDataLenLen,
         min_push_len: usize,
     ) -> Option<Result<Instruction<'a>, Error>> {
-        let n = match script::read_push_data_len(&mut self.data, len) {
+        let Ok(n) = script::read_push_data_len(&mut self.data, len) else {
+            self.kill();
+            return Some(Err(Error::EarlyEndOfScript));
+        };
+        let n = match usize::try_from(n) {
             Ok(n) => n,
             Err(_) => {
                 self.kill();

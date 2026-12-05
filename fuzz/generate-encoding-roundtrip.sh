@@ -3,7 +3,7 @@
 # Generates one fuzz target file per Encodable/Decodable type under
 # fuzz_targets/bitcoin/encoding_roundtrip/.
 #
-# After running this script, re-run fuzz/generate-files.sh to update Cargo.toml
+# After running this script, re-run fuzz/generate-bins.sh to update Cargo.toml
 # and the fuzz CI workflow.
 
 set -euo pipefail
@@ -33,6 +33,7 @@ ROUNDTRIP_TYPES=(
     "bitcoin::block::Header"
     "bitcoin::block::Version"
     "bitcoin::transaction::Version"
+    "bitcoin::taproot_primitives::TapLeafHash"
     "p2p::Magic"
     "p2p::ProtocolVersion"
     "p2p::ServiceFlags"
@@ -80,6 +81,9 @@ ROUNDTRIP_TYPES=(
     "p2p::message_network::UserAgent"
     "p2p::message_network::VersionMessage"
     "p2p::message_erlay::SendTxRcnCl"
+    "p2p::bip434::Feature"
+    "p2p::bip434::FeatureId"
+    "p2p::bip434::FeatureData"
 )
 
 # Types tested with check_script_roundtrip (Buf types that Deref to their Encodable target).
@@ -125,6 +129,27 @@ type_to_stem() {
     echo "$result"
 }
 
+# Extra content appended to a target, for types whose encoding is checksum-gated and so need a
+# custom mutator to be fuzzable at all. See fuzz/src/mutate/.
+mutator_block() {
+    case "$1" in
+        p2p::message::V1NetworkMessage)
+            cat <<'RUST'
+
+libfuzzer_sys::fuzz_mutator!(|data: &mut [u8], size: usize, max_size: usize, seed: u32| {
+    bitcoin_fuzz::mutate::p2p_frame::mutate_payload(
+        data,
+        size,
+        max_size,
+        seed,
+        libfuzzer_sys::fuzzer_mutate,
+    )
+});
+RUST
+            ;;
+    esac
+}
+
 generate_roundtrip() {
     local type="$1"
     local stem filepath
@@ -145,6 +170,8 @@ fuzz_target!(|data: &[u8]| {
     check_roundtrip::<$type>(data);
 });
 RUST
+
+    mutator_block "$type" >> "$filepath"
 }
 
 generate_script_roundtrip() {

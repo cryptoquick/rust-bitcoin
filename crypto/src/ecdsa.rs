@@ -56,7 +56,11 @@ impl Signature {
         Self { signature, sighash_type: EcdsaSighashType::All }
     }
 
-    /// Deserializes from slice following the standardness rules for [`EcdsaSighashType`].
+    /// Deserializes from slice.
+    ///
+    /// Non-standard sighash types are accepted here since they're consensus valid, so we use
+    /// [`EcdsaSighashType::from_consensus`] here instead of [`EcdsaSighashType::from_standard`]
+    /// to deserialize the sighash type.
     ///
     /// # Errors
     ///
@@ -64,10 +68,10 @@ impl Signature {
     /// * [`DecodeError::InvalidDer`] if the slice is not a valid DER encoding for an ECDSA signature.
     pub fn from_slice(sl: &[u8]) -> Result<Self, DecodeError> {
         let (sighash_type, sig) = sl.split_last().ok_or(DecodeError::EmptySignature)?;
-        let sighash_type = EcdsaSighashType::from_standard(u32::from(*sighash_type))
-            .map_err(DecodeError::SighashType)?;
+        let sighash_type = EcdsaSighashType::from_consensus(u32::from(*sighash_type));
         let signature = secp256k1::ecdsa::Signature::from_der(sig)
-            .map_err(|_| DecodeError::InvalidDer(InvalidDerError))?;
+            .map_err(|_| InvalidDerError)
+            .map_err(DecodeError::InvalidDer)?;
         Ok(Self { signature, sighash_type })
     }
 
@@ -79,7 +83,7 @@ impl Signature {
         let mut buf = [0u8; MAX_SIG_LEN];
         let signature = self.signature.serialize_der();
         buf[..signature.len()].copy_from_slice(&signature);
-        buf[signature.len()] = self.sighash_type as u8;
+        buf[signature.len()] = self.sighash_type.to_consensus_u8();
         SerializedSignature { data: buf, len: signature.len() + 1 }
     }
 
@@ -93,7 +97,7 @@ impl Signature {
             .serialize_der()
             .iter()
             .copied()
-            .chain(iter::once(self.sighash_type as u8))
+            .chain(iter::once(self.sighash_type.to_consensus_u8()))
             .collect()
     }
 }
@@ -174,7 +178,7 @@ impl SerializedSignature {
     /// Gets the hex representation of this type.
     #[cfg(feature = "hex")]
     #[cfg(feature = "alloc")]
-    #[deprecated(since = "TBD", note = "use `format!(\"{var:x}\")` instead")]
+    #[deprecated(since = "0.4.0", note = "use `format!(\"{var:x}\")` instead")]
     pub fn to_hex(&self) -> String { alloc::format!("{:x}", self) }
 }
 

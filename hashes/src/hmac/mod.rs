@@ -155,7 +155,7 @@ impl<T: HashEngine> HashEngine for HmacEngine<T> {
     const BLOCK_SIZE: usize = T::BLOCK_SIZE;
 
     fn n_bytes_hashed(&self) -> u64 { self.iengine.n_bytes_hashed() }
-    fn input(&mut self, buf: &[u8]) { self.iengine.input(buf) }
+    fn input(&mut self, buf: &[u8]) { self.iengine.input(buf); }
     fn finalize(mut self) -> Self::Hash {
         let ihash = self.iengine.finalize();
         self.oengine.input(ihash.as_ref());

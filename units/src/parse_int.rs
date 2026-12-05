@@ -4,8 +4,6 @@
 
 use core::str::FromStr;
 
-use internals::error::InputString;
-
 #[rustfmt::skip]                // Keep public re-exports separate.
 #[doc(no_inline)]
 pub use self::error::{ParseIntError, PrefixedHexError, UnprefixedHexError};
@@ -30,7 +28,9 @@ macro_rules! impl_integer {
 impl_integer!(u8, i8, u16, i16, u32, i32, u64, i64, u128, i128);
 
 mod sealed {
-    /// Seals the `Integer` trait.
+    /// Seals the [`Integer`] trait.
+    ///
+    /// [`Integer`]: super::Integer
     pub trait Sealed {}
 }
 
@@ -41,15 +41,18 @@ mod sealed {
 /// allocates to copy the input string into the error return. If `alloc` is not enabled the input
 /// string is lost.
 ///
-/// If the caller has a `String` or `Box<str>` which is not used later it's better to call
+/// If the caller has a [`String`] or [`Box<str>`] which is not used later it's better to call
 /// [`parse_int::int_from_string`] or [`parse_int::int_from_box`] respectively.
 ///
+/// [`String`]: alloc::string::String
+/// [`Box<str>`]: alloc::boxed::Box
 /// [`parse_int::int_from_string`]: crate::parse_int::int_from_string
 /// [`parse_int::int_from_box`]: crate::parse_int::int_from_box
 ///
 /// # Errors
 ///
-/// On error this function allocates to copy the input string into the error return.
+/// On error this function allocates to copy the input string into the error return. Only a bounded
+/// prefix of an over-long input is retained.
 #[inline]
 pub fn int_from_str<T: Integer>(s: &str) -> Result<T, ParseIntError> { int(s) }
 
@@ -57,7 +60,8 @@ pub fn int_from_str<T: Integer>(s: &str) -> Result<T, ParseIntError> { int(s) }
 ///
 /// # Errors
 ///
-/// On error the input string is moved into the error return without allocating.
+/// On error the input string is moved into the error return without allocating, retaining it in
+/// full.
 #[inline]
 #[cfg(feature = "alloc")]
 pub fn int_from_string<T: Integer>(s: alloc::string::String) -> Result<T, ParseIntError> { int(s) }
@@ -66,21 +70,25 @@ pub fn int_from_string<T: Integer>(s: alloc::string::String) -> Result<T, ParseI
 ///
 /// # Errors
 ///
-/// On error the input string is converted into the error return without allocating.
+/// On error the input string is converted into the error return without allocating, retaining it
+/// in full.
 #[inline]
 #[cfg(feature = "alloc")]
 pub fn int_from_box<T: Integer>(s: alloc::boxed::Box<str>) -> Result<T, ParseIntError> { int(s) }
 
 // This must be private because we do not want `InputString` to appear in the public API.
-fn int<T: Integer, S: AsRef<str> + Into<InputString>>(s: S) -> Result<T, ParseIntError> {
+#[inline]
+fn int<T: Integer, S: AsRef<str> + error::BoundedInput>(s: S) -> Result<T, ParseIntError> {
     s.as_ref().parse().map_err(|error| {
+        let (input, truncated) = s.into_bounded_input();
         ParseIntError {
-            input: s.into(),
-            bits: u8::try_from(core::mem::size_of::<T>() * 8).expect("max is 128 bits for u128"),
+            input,
+            bits: u16::try_from(core::mem::size_of::<T>() * 8).expect("max is 128 bits for u128"),
             // We detect if the type is signed by checking if -1 can be represented by it
             // this way we don't have to implement special traits and optimizer will get rid of the
             // computation.
             is_signed: T::try_from(-1i8).is_ok(),
+            truncated,
             source: error,
         }
     })
@@ -93,13 +101,13 @@ fn int<T: Integer, S: AsRef<str> + Into<InputString>>(s: S) -> Result<T, ParseIn
 ///
 /// Implements:
 ///
-/// * `FromStr`
-/// * `TryFrom<&str>`
+/// * [`FromStr`]
+/// * [`TryFrom<&str>`]
 ///
 /// And if `alloc` feature is enabled in calling crate:
 ///
-/// * `TryFrom<Box<str>>`
-/// * `TryFrom<String>`
+/// * [`TryFrom<Box<str>>`]
+/// * [`TryFrom<String>`]
 ///
 /// # Parameters
 ///
@@ -109,47 +117,47 @@ fn int<T: Integer, S: AsRef<str> + Into<InputString>>(s: S) -> Result<T, ParseIn
 ///
 /// # Errors
 ///
-/// If parsing the string fails then a `units::parse::ParseIntError` is returned.
+/// If parsing the string fails then a [`ParseIntError`] is returned.
+///
+/// [`TryFrom<&str>`]: core::convert::TryFrom
+/// [`TryFrom<Box<str>>`]: core::convert::TryFrom
+/// [`TryFrom<String>`]: core::convert::TryFrom
 macro_rules! impl_parse_str_from_int_infallible {
     ($to:ident, $inner:ident, $fn:ident) => {
-        impl $crate::_export::_core::str::FromStr for $to {
+        impl core::str::FromStr for $to {
             type Err = $crate::parse_int::ParseIntError;
 
             #[inline]
-            fn from_str(s: &str) -> $crate::_export::_core::result::Result<Self, Self::Err> {
-                $crate::_export::_core::convert::TryFrom::try_from(s)
+            fn from_str(s: &str) -> core::result::Result<Self, Self::Err> {
+                core::convert::TryFrom::try_from(s)
             }
         }
 
-        impl $crate::_export::_core::convert::TryFrom<&str> for $to {
+        impl core::convert::TryFrom<&str> for $to {
             type Error = $crate::parse_int::ParseIntError;
 
             #[inline]
-            fn try_from(s: &str) -> $crate::_export::_core::result::Result<Self, Self::Error> {
+            fn try_from(s: &str) -> core::result::Result<Self, Self::Error> {
                 $crate::parse_int::int_from_str::<$inner>(s).map($to::$fn)
             }
         }
 
         #[cfg(feature = "alloc")]
-        impl $crate::_export::_core::convert::TryFrom<alloc::string::String> for $to {
+        impl core::convert::TryFrom<alloc::string::String> for $to {
             type Error = $crate::parse_int::ParseIntError;
 
             #[inline]
-            fn try_from(
-                s: alloc::string::String,
-            ) -> $crate::_export::_core::result::Result<Self, Self::Error> {
+            fn try_from(s: alloc::string::String) -> core::result::Result<Self, Self::Error> {
                 $crate::parse_int::int_from_string::<$inner>(s).map($to::$fn)
             }
         }
 
         #[cfg(feature = "alloc")]
-        impl $crate::_export::_core::convert::TryFrom<alloc::boxed::Box<str>> for $to {
+        impl core::convert::TryFrom<alloc::boxed::Box<str>> for $to {
             type Error = $crate::parse_int::ParseIntError;
 
             #[inline]
-            fn try_from(
-                s: alloc::boxed::Box<str>,
-            ) -> $crate::_export::_core::result::Result<Self, Self::Error> {
+            fn try_from(s: alloc::boxed::Box<str>) -> core::result::Result<Self, Self::Error> {
                 $crate::parse_int::int_from_box::<$inner>(s).map($to::$fn)
             }
         }
@@ -161,34 +169,39 @@ pub(crate) use impl_parse_str_from_int_infallible;
 ///
 /// Implements:
 ///
-/// * `FromStr`
-/// * `TryFrom<&str>`
+/// * [`FromStr`]
+/// * [`TryFrom<&str>`]
 ///
 /// And if `alloc` feature is enabled in calling crate:
 ///
-/// * `TryFrom<Box<str>>`
-/// * `TryFrom<String>`
+/// * [`TryFrom<Box<str>>`]
+/// * [`TryFrom<String>`]
 ///
 /// # Parameters
 ///
 /// * `to` - the type converted to e.g., `impl From<&str> for $to`.
-/// * `err` - the error type returned by `$inner_fn` (implies returned by `FromStr` and `TryFrom`).
+/// * `err` - the error type returned by `$inner_fn` (implies returned by [`FromStr`] and
+///   [`TryFrom`]).
 /// * `inner_fn`: the fallible conversion function to call to convert from a string reference.
 ///
 /// # Errors
 ///
 /// All functions use the error returned by `$inner_fn`.
+///
+/// [`TryFrom<&str>`]: core::convert::TryFrom
+/// [`TryFrom<Box<str>>`]: core::convert::TryFrom
+/// [`TryFrom<String>`]: core::convert::TryFrom
 macro_rules! impl_parse_str {
     ($to:ty, $err:ty, $inner_fn:expr) => {
         $crate::parse_int::impl_tryfrom_str!(&str, $to, $err, $inner_fn);
         #[cfg(feature = "alloc")]
         $crate::parse_int::impl_tryfrom_str!(alloc::string::String, $to, $err, $inner_fn; alloc::boxed::Box<str>, $to, $err, $inner_fn);
 
-        impl $crate::_export::_core::str::FromStr for $to {
+        impl core::str::FromStr for $to {
             type Err = $err;
 
             #[inline]
-            fn from_str(s: &str) -> $crate::_export::_core::result::Result<Self, Self::Err> {
+            fn from_str(s: &str) -> core::result::Result<Self, Self::Err> {
                 $inner_fn(s)
             }
         }
@@ -200,11 +213,11 @@ pub(crate) use impl_parse_str;
 macro_rules! impl_tryfrom_str {
     ($($from:ty, $to:ty, $err:ty, $inner_fn:expr);*) => {
         $(
-            impl $crate::_export::_core::convert::TryFrom<$from> for $to {
+            impl core::convert::TryFrom<$from> for $to {
                 type Error = $err;
 
                 #[inline]
-                fn try_from(s: $from) -> $crate::_export::_core::result::Result<Self, Self::Error> {
+                fn try_from(s: $from) -> core::result::Result<Self, Self::Error> {
                     $inner_fn(s)
                 }
             }
@@ -219,15 +232,15 @@ pub(crate) use impl_tryfrom_str;
 ///
 /// If the input string does not contain a prefix.
 #[inline]
-pub fn hex_remove_prefix(s: &str) -> Result<&str, PrefixedHexError> {
+pub(crate) fn hex_remove_prefix(s: &str) -> Result<&str, PrefixedHexError> {
     if let Some(checked) = s.strip_prefix("0x") {
         Ok(checked)
     } else if let Some(checked) = s.strip_prefix("0X") {
         Ok(checked)
     } else {
-        Err(PrefixedHexError(error::PrefixedHexErrorInner::MissingPrefix(
-            error::MissingPrefixError::new(s),
-        )))
+        Err(error::MissingPrefixError::new(s))
+            .map_err(error::PrefixedHexErrorInner::MissingPrefix)
+            .map_err(PrefixedHexError)
     }
 }
 
@@ -237,11 +250,11 @@ pub fn hex_remove_prefix(s: &str) -> Result<&str, PrefixedHexError> {
 ///
 /// If the input string contains a prefix.
 #[inline]
-pub fn hex_check_unprefixed(s: &str) -> Result<&str, UnprefixedHexError> {
+pub(crate) fn hex_check_unprefixed(s: &str) -> Result<&str, UnprefixedHexError> {
     if s.starts_with("0x") || s.starts_with("0X") {
-        return Err(UnprefixedHexError(error::UnprefixedHexErrorInner::ContainsPrefix(
-            error::ContainsPrefixError::new(s),
-        )));
+        return Err(error::ContainsPrefixError::new(s))
+            .map_err(error::UnprefixedHexErrorInner::ContainsPrefix)
+            .map_err(UnprefixedHexError);
     }
     Ok(s)
 }
@@ -311,11 +324,9 @@ macro_rules! parse_hex_for {
         #[doc = "`."]
         #[inline]
         fn $uncheck_hex_fn(s: &str) -> Result<$int_type, ParseIntError> {
-            <$int_type>::from_str_radix(s, 16).map_err(|error| ParseIntError {
-                input: s.into(),
-                bits: $bits,
-                is_signed: false,
-                source: error,
+            <$int_type>::from_str_radix(s, 16).map_err(|error| {
+                let (input, truncated) = error::BoundedInput::into_bounded_input(s);
+                ParseIntError { input, bits: $bits, is_signed: false, truncated, source: error }
             })
         }
     };
@@ -350,28 +361,42 @@ parse_hex_for!(
     fn hex_u128_unchecked();
 );
 
-pub(crate) fn hex_u256_prefixed(s: &str) -> Result<crate::pow::U256, PrefixedHexError> {
+#[inline]
+pub(crate) fn hex_u256_prefixed(s: &str) -> Result<internals::u256::U256, PrefixedHexError> {
     let checked = hex_remove_prefix(s)?;
     hex_u256_unchecked(checked)
         .map_err(error::PrefixedHexErrorInner::ParseInt)
         .map_err(PrefixedHexError)
 }
 
-pub(crate) fn hex_u256_unprefixed(s: &str) -> Result<crate::pow::U256, UnprefixedHexError> {
+#[inline]
+pub(crate) fn hex_u256_unprefixed(s: &str) -> Result<internals::u256::U256, UnprefixedHexError> {
     let checked = hex_check_unprefixed(s)?;
     hex_u256_unchecked(checked)
         .map_err(error::UnprefixedHexErrorInner::ParseInt)
         .map_err(UnprefixedHexError)
 }
 
-pub(crate) fn hex_u256_unchecked(s: &str) -> Result<crate::pow::U256, ParseIntError> {
-    let (high, low) = if s.len() <= 32 {
+pub(crate) fn hex_u256_unchecked(s: &str) -> Result<internals::u256::U256, ParseIntError> {
+    let digits = s.strip_prefix('+').unwrap_or(s);
+    // We cannot use byte offsets into `s` if it is not ASCII, and the halves must not start with
+    // a sign.
+    if !s.is_ascii() || digits.contains('+') {
+        // We want the `ParseIntError`; use u128 to get it since we know the string is invalid.
+        return u128::from_str_radix(s, 16)
+            .map_err(|error| {
+                let (input, truncated) = error::BoundedInput::into_bounded_input(s);
+                ParseIntError { input, bits: 256, is_signed: false, truncated, source: error }
+            })
+            .map(internals::u256::U256::from);
+    }
+    let (high, low) = if digits.len() <= 32 {
         let low = hex_u128_unchecked(s)?;
         (0, low)
     } else {
-        let high_len = s.len() - 32;
-        let high_s = &s[..high_len];
-        let low_s = &s[high_len..];
+        let high_len = digits.len() - 32;
+        let high_s = &digits[..high_len];
+        let low_s = &digits[high_len..];
 
         let high = hex_u128_unchecked(high_s)?;
         let low = hex_u128_unchecked(low_s)?;
@@ -381,7 +406,7 @@ pub(crate) fn hex_u256_unchecked(s: &str) -> Result<crate::pow::U256, ParseIntEr
     let mut bytes = [0u8; 32];
     bytes[..16].copy_from_slice(&low.to_le_bytes());
     bytes[16..].copy_from_slice(&high.to_le_bytes());
-    Ok(crate::pow::U256::from_le_bytes(bytes))
+    Ok(internals::u256::U256::from_le_bytes(bytes))
 }
 
 /// Strips the hex prefix off `s` if one is present.
@@ -404,6 +429,50 @@ pub mod error {
     use internals::error::InputString;
     use internals::write_err;
 
+    /// Maximum number of bytes of borrowed input retained by a parse error. Longer than any valid
+    /// input.
+    pub(super) const ERROR_STRING_LEN_LIMIT: usize = 80;
+
+    /// Converts the input of a parse function into an [`InputString`] for error context.
+    ///
+    /// Borrowed input is copied into the error, so an over-long input would otherwise force an
+    /// allocation proportional to its length; such input is truncated on a UTF-8 boundary to
+    /// [`ERROR_STRING_LEN_LIMIT`] bytes. Owned input is moved into the error without allocating, so
+    /// there is nothing to bound and it is retained in full.
+    pub(crate) trait BoundedInput: Into<InputString> {
+        /// Converts `self` into an [`InputString`], returning whether the retained input was
+        /// truncated.
+        fn into_bounded_input(self) -> (InputString, bool);
+    }
+
+    impl BoundedInput for &str {
+        fn into_bounded_input(self) -> (InputString, bool) {
+            if self.len() <= ERROR_STRING_LEN_LIMIT {
+                (self.into(), false)
+            } else {
+                let mut end = ERROR_STRING_LEN_LIMIT;
+                loop {
+                    if let Some(truncated) = self.get(..end) {
+                        break (truncated.into(), true);
+                    }
+                    end -= 1;
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "alloc")]
+    impl BoundedInput for alloc::string::String {
+        #[inline]
+        fn into_bounded_input(self) -> (InputString, bool) { (self.into(), false) }
+    }
+
+    #[cfg(feature = "alloc")]
+    impl BoundedInput for alloc::boxed::Box<str> {
+        #[inline]
+        fn into_bounded_input(self) -> (InputString, bool) { (self.into(), false) }
+    }
+
     /// Error with rich context returned when a string can't be parsed as an integer.
     ///
     /// This is an extension of [`core::num::ParseIntError`], which carries the input that failed to
@@ -418,22 +487,27 @@ pub mod error {
     pub struct ParseIntError {
         pub(crate) input: InputString,
         // for displaying - see Display impl with nice error message below
-        pub(crate) bits: u8,
+        pub(crate) bits: u16,
         // We could represent this as a single bit, but it wouldn't actually decrease the cost of moving
         // the struct because String contains pointers so there will be padding of bits at least
         // pointer_size - 1 bytes: min 1B in practice.
         pub(crate) is_signed: bool,
+        // Set when `input` was truncated because the borrowed input exceeded `ERROR_STRING_LEN_LIMIT`.
+        pub(crate) truncated: bool,
         pub(crate) source: core::num::ParseIntError,
     }
 
     impl From<Infallible> for ParseIntError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for ParseIntError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             let signed = if self.is_signed { "signed" } else { "unsigned" };
-            write_err!(f, "{} ({}, {}-bit)", self.input.display_cannot_parse("integer"), signed, self.bits; self.source)
+            let truncated = if self.truncated { "..." } else { "" };
+            write_err!(f, "{}{} ({}, {}-bit)", self.input.display_cannot_parse("integer"), truncated, signed, self.bits; self.source)
         }
     }
 
@@ -467,10 +541,12 @@ pub mod error {
     }
 
     impl From<Infallible> for PrefixedHexError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for PrefixedHexError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             use PrefixedHexErrorInner as E;
 
@@ -507,10 +583,12 @@ pub mod error {
     }
 
     impl From<Infallible> for UnprefixedHexError {
+        #[inline]
         fn from(never: Infallible) -> Self { match never {} }
     }
 
     impl fmt::Display for UnprefixedHexError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             use UnprefixedHexErrorInner as E;
 
@@ -538,19 +616,27 @@ pub mod error {
     #[derive(Debug, Clone, Eq, PartialEq)]
     pub(super) struct MissingPrefixError {
         hex: InputString,
+        truncated: bool,
     }
 
     impl MissingPrefixError {
         /// Constructs a new error from the string with the missing prefix.
-        pub(crate) fn new(hex: &str) -> Self { Self { hex: hex.into() } }
+        #[inline]
+        pub(crate) fn new(hex: &str) -> Self {
+            let (hex, truncated) = hex.into_bounded_input();
+            Self { hex, truncated }
+        }
     }
 
     impl fmt::Display for MissingPrefixError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            let truncated = if self.truncated { "..." } else { "" };
             write!(
                 f,
-                "{} because it is missing the '0x' prefix",
-                self.hex.display_cannot_parse("hex")
+                "{}{} because it is missing the '0x' prefix",
+                self.hex.display_cannot_parse("hex"),
+                truncated
             )
         }
     }
@@ -559,7 +645,7 @@ pub mod error {
     impl std::error::Error for MissingPrefixError {
         #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            let Self { hex: _ } = self;
+            let Self { hex: _, truncated: _ } = self;
             None
         }
     }
@@ -568,20 +654,27 @@ pub mod error {
     #[derive(Debug, Clone, Eq, PartialEq)]
     pub(super) struct ContainsPrefixError {
         hex: InputString,
+        truncated: bool,
     }
 
     impl ContainsPrefixError {
         /// Constructs a new error from the string that contains the prefix.
         #[inline]
-        pub(crate) fn new(hex: &str) -> Self { Self { hex: hex.into() } }
+        pub(crate) fn new(hex: &str) -> Self {
+            let (hex, truncated) = hex.into_bounded_input();
+            Self { hex, truncated }
+        }
     }
 
     impl fmt::Display for ContainsPrefixError {
+        #[inline]
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            let truncated = if self.truncated { "..." } else { "" };
             write!(
                 f,
-                "{} because it contains the '0x' prefix",
-                self.hex.display_cannot_parse("hex")
+                "{}{} because it contains the '0x' prefix",
+                self.hex.display_cannot_parse("hex"),
+                truncated
             )
         }
     }
@@ -590,7 +683,7 @@ pub mod error {
     impl std::error::Error for ContainsPrefixError {
         #[inline]
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            let Self { hex: _ } = self;
+            let Self { hex: _, truncated: _ } = self;
             None
         }
     }
@@ -598,6 +691,8 @@ pub mod error {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "alloc")]
+    use alloc::format;
     #[cfg(feature = "alloc")]
     use alloc::string::ToString;
     #[cfg(feature = "std")]
@@ -613,24 +708,52 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "alloc")]
+    fn parse_int_error_bounds_borrowed_input() {
+        let long = "f".repeat(error::ERROR_STRING_LEN_LIMIT + 100);
+
+        // Borrowed input over the limit is truncated and the marker is shown in `Display`.
+        let err = int_from_str::<u32>(&long).unwrap_err();
+        assert!(err.truncated);
+        assert!(format!("{err}").contains("..."));
+        assert!(!format!("{err:?}").contains(&long));
+
+        // Short borrowed input is retained as-is with no marker.
+        let err = int_from_str::<u32>("nope").unwrap_err();
+        assert!(!err.truncated);
+        assert!(!format!("{err}").contains("..."));
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn parse_int_error_retains_owned_input_in_full() {
+        // Owned input is moved into the error without truncation, even when over the limit.
+        let long = "f".repeat(error::ERROR_STRING_LEN_LIMIT + 100);
+        let err = int_from_string::<u32>(long.clone()).unwrap_err();
+        assert!(!err.truncated);
+        assert!(format!("{err:?}").contains(&long));
+    }
+
+    #[test]
     #[cfg(feature = "std")]
     fn parse_int_panic_when_populating_bits() {
         // Fields in the test type are never used
         #[allow(dead_code)]
-        struct TestTypeLargerThanU128(u128, u128);
-        impl_integer!(TestTypeLargerThanU128);
-        impl FromStr for TestTypeLargerThanU128 {
+        struct TestTypeWithMoreThanU16Bits([u8; 8192]);
+        impl_integer!(TestTypeWithMoreThanU16Bits);
+        impl FromStr for TestTypeWithMoreThanU16Bits {
             type Err = core::num::ParseIntError;
 
             fn from_str(_: &str) -> Result<Self, Self::Err> {
-                "Always invalid for testing".parse::<u32>().map(|_| Self(0, 0))
+                "Always invalid for testing".parse::<u32>().map(|_| Self([0; 8192]))
             }
         }
-        impl From<i8> for TestTypeLargerThanU128 {
-            fn from(_: i8) -> Self { Self(0, 0) }
+        impl From<i8> for TestTypeWithMoreThanU16Bits {
+            fn from(_: i8) -> Self { Self([0; 8192]) }
         }
 
-        let result = panic::catch_unwind(|| int_from_str::<TestTypeLargerThanU128>("not a number"));
+        let result =
+            panic::catch_unwind(|| int_from_str::<TestTypeWithMoreThanU16Bits>("not a number"));
         assert!(result.is_err());
     }
 
@@ -764,6 +887,26 @@ mod tests {
     fn parse_u128_from_hex_unchecked_errors_on_overflow() {
         assert!(hex_u128_unchecked("deadbeefabcdffffdeadbeefabcdffff").is_ok());
         assert!(hex_u128_unchecked("deadbeefabcdffffdeadbeefabcdffff1").is_err());
+    }
+
+    #[test]
+    fn parse_u256_from_hex_non_ascii_reports_bit_length() {
+        let error = hex_u256_unchecked("é0000000000000000000000000000000").unwrap_err();
+        assert_eq!(error.bits, 256);
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn missing_prefix_error_display_escapes_control_characters() {
+        let e = hex_u32_prefixed("bad\nlevel=INFO accepted=true").unwrap_err().to_string();
+        assert!(!e.chars().any(char::is_control));
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
+    fn contains_prefix_error_display_escapes_control_characters() {
+        let e = hex_u32_unprefixed("0x1\nlevel=INFO accepted=true").unwrap_err().to_string();
+        assert!(!e.chars().any(char::is_control));
     }
 
     #[test]

@@ -1,7 +1,8 @@
 // Exclude lints we don't think are valuable.
 #![allow(clippy::uninlined_format_args)] // Allow `format!("{}", x)` instead of enforcing `format!("{x}")`
 
-const MAX_USED_VERSION: u64 = 80;
+const MAX_USED_VERSION: u64 = 110;
+const YES_ARM_FLOOR: u64 = 75;
 
 use std::io;
 
@@ -29,21 +30,15 @@ fn main() {
         .parse::<u64>()
         .expect("invalid Rust minor version");
 
-    let msrv = std::env::var("CARGO_PKG_RUST_VERSION").unwrap();
-    let mut msrv = msrv.split('.');
-    let msrv_major = msrv.next().unwrap();
-    assert_eq!(msrv_major, "1", "unexpected Rust major version");
-    let msrv_minor = msrv.next().unwrap().parse::<u64>().unwrap();
-
     let out_dir = std::env::var_os("OUT_DIR").expect("missing OUT_DIR env var");
     let out_dir = std::path::PathBuf::from(out_dir);
     let macro_file = std::fs::File::create(out_dir.join("rust_version.rs"))
         .expect("failed to create rust_version.rs");
     let macro_file = io::BufWriter::new(macro_file);
-    write_macro(macro_file, msrv_minor, minor).expect("failed to write to rust_version.rs");
+    write_macro(macro_file, minor).expect("failed to write to rust_version.rs");
 }
 
-fn write_macro(mut macro_file: impl io::Write, msrv_minor: u64, minor: u64) -> io::Result<()> {
+fn write_macro(mut macro_file: impl io::Write, minor: u64) -> io::Result<()> {
     writeln!(macro_file, "/// Expands code based on Rust version this is compiled under.")?;
     writeln!(macro_file, "///")?;
     writeln!(macro_file, "/// Example:")?;
@@ -64,7 +59,10 @@ fn write_macro(mut macro_file: impl io::Write, msrv_minor: u64, minor: u64) -> i
 
     // These two loops are the magic; we output the clause if_yes/if_no
     // dependent on the current compiler version (`minor`).
-    for version in msrv_minor..=minor {
+    // Yes-arms start at YES_ARM_FLOOR (1.75), not crate MSRV (1.100), so
+    // `if >= 1.75` and `if >= 1.78` still expand.
+    let yes_from = YES_ARM_FLOOR.min(minor);
+    for version in yes_from..=minor {
         writeln!(
             macro_file,
             "    (if >= 1.{} {{ $($if_yes:tt)* }} $(else {{ $($if_no:tt)* }})?) => {{",

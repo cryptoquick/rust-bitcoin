@@ -123,7 +123,7 @@ impl<T: Tag> Ord for Hash<T> {
     }
 }
 impl<T: Tag> core::hash::Hash for Hash<T> {
-    fn hash<H: core::hash::Hasher>(&self, h: &mut H) { self.as_byte_array().hash(h) }
+    fn hash<H: core::hash::Hasher>(&self, h: &mut H) { self.as_byte_array().hash(h); }
 }
 
 crate::internal_macros::hash_trait_impls!(256, false, T: Tag);
@@ -147,7 +147,7 @@ impl<T: Tag> crate::HashEngine for HashEngine<T> {
     type Hash = Hash<T>;
     const BLOCK_SIZE: usize = 64; // Same as sha256::HashEngine::BLOCK_SIZE;
 
-    fn input(&mut self, data: &[u8]) { self.0.input(data) }
+    fn input(&mut self, data: &[u8]) { self.0.input(data); }
     fn n_bytes_hashed(&self) -> u64 { self.0.n_bytes_hashed() }
     fn finalize(self) -> Self::Hash { Hash::from_engine(self) }
 }

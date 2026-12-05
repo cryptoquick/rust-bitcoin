@@ -169,7 +169,7 @@ pub mod error {
     use core::fmt;
 
     /// Errors encrypting and decrypting messages with `ChaCha20` and `Poly1305` authentication tags.
-    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
     pub enum Error {
         /// Additional data showing up when it is not expected.
         UnauthenticatedAdditionalData,
@@ -190,6 +190,26 @@ pub mod error {
                 Self::UnauthenticatedAdditionalData => None,
             }
         }
+    }
+}
+
+/// Use AVX2 if possible
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[inline]
+fn avx2_available() -> bool {
+    #[cfg(target_feature = "avx2")]
+    {
+        true
+    }
+    #[cfg(not(target_feature = "avx2"))]
+    #[cfg(feature = "std")]
+    {
+        std::is_x86_feature_detected!("avx2")
+    }
+    #[cfg(not(target_feature = "avx2"))]
+    #[cfg(not(feature = "std"))]
+    {
+        false
     }
 }
 
@@ -220,32 +240,32 @@ mod tests {
 
     #[cfg(not(chacha20_poly1305_fuzz))]
     #[test]
-    fn test_constant_time_eq() {
+    fn constant_time_eq() {
         let tag_a = [0x42u8; 16];
         let tag_b = [0x42u8; 16];
         let tag_c = [0x00u8; 16];
 
         // full equality
-        assert!(constant_time_eq(&tag_a, &tag_b));
+        assert!(super::constant_time_eq(&tag_a, &tag_b));
 
         // full difference
-        assert!(!constant_time_eq(&tag_a, &tag_c));
+        assert!(!super::constant_time_eq(&tag_a, &tag_c));
 
         // edge case  - single byte diff
         let mut tag_d = tag_a;
 
         // first byte diff
         tag_d[0] ^= 1;
-        assert!(!constant_time_eq(&tag_a, &tag_d));
+        assert!(!super::constant_time_eq(&tag_a, &tag_d));
 
         // last byte only diff
         tag_d = tag_a;
         tag_d[15] ^= 1;
-        assert!(!constant_time_eq(&tag_a, &tag_d));
+        assert!(!super::constant_time_eq(&tag_a, &tag_d));
 
         // mid byte diff
         tag_d = tag_a;
         tag_d[7] ^= 0xff;
-        assert!(!constant_time_eq(&tag_a, &tag_d));
+        assert!(!super::constant_time_eq(&tag_a, &tag_d));
     }
 }

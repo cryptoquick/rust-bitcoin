@@ -11,7 +11,7 @@ use crate::script::Instruction;
 
 #[rustfmt::skip]            // Keep public re-exports separate.
 #[doc(no_inline)]
-pub use self::error::{FromStrError, TryFromInstructionError, TryFromError};
+pub use self::error::{ParseWitnessVersionError, TryFromInstructionError, InvalidWitnessVersionError};
 
 #[doc(inline)]
 pub use primitives::witness_version::WitnessVersion;
@@ -28,7 +28,7 @@ impl TryFrom<Instruction<'_>> for WitnessVersion {
     }
 }
 
-/// Error types for the segwit version number.
+/// Error types for the SegWit version number.
 pub mod error {
     use core::convert::Infallible;
     use core::fmt;
@@ -37,7 +37,7 @@ pub mod error {
 
     #[rustfmt::skip]            // Keep public re-exports separate.
     #[doc(no_inline)]
-    pub use primitives::witness_version::error::{FromStrError, TryFromError};
+    pub use primitives::witness_version::error::{ParseWitnessVersionError, InvalidWitnessVersionError};
 
     /// Error attempting to create a [`WitnessVersion`] from an [`Instruction`]
     ///
@@ -47,7 +47,7 @@ pub mod error {
     #[non_exhaustive]
     pub enum TryFromInstructionError {
         /// Cannot convert OP to a witness version.
-        TryFrom(TryFromError),
+        TryFrom(InvalidWitnessVersionError),
         /// Cannot create a witness version from non-zero data push.
         DataPush,
     }
@@ -60,8 +60,9 @@ pub mod error {
         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
             match self {
                 Self::TryFrom(ref e) => write_err!(f, "opcode is not a valid witness version"; e),
-                Self::DataPush =>
-                    write!(f, "non-zero data push opcode is not a valid witness version"),
+                Self::DataPush => {
+                    write!(f, "non-zero data push opcode is not a valid witness version")
+                }
             }
         }
     }
@@ -76,7 +77,7 @@ pub mod error {
         }
     }
 
-    impl From<TryFromError> for TryFromInstructionError {
-        fn from(e: TryFromError) -> Self { Self::TryFrom(e) }
+    impl From<InvalidWitnessVersionError> for TryFromInstructionError {
+        fn from(e: InvalidWitnessVersionError) -> Self { Self::TryFrom(e) }
     }
 }
