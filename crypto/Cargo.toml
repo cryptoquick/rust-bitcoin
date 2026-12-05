@@ -45,5 +45,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 [lints]
 workspace = true
 
+[package.metadata.rbmt.prerelease]
+enabled = false
+
 [package.metadata.rbmt.lint]
 allowed_duplicates = ["syn"]
