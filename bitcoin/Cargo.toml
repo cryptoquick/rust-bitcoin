@@ -113,3 +113,6 @@ exact_features = [
 
 [package.metadata.rbmt.prerelease]
 enabled = true
+
+[package.metadata.rbmt.lint]
+allowed_duplicates = ["syn"]

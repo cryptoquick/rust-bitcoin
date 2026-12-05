@@ -46,9 +46,9 @@ allowed_duplicates = [
     "bitcoin-consensus-encoding",
     "base58ck",
     "bitcoin-internals",
-    "bitcoin-p2mr-units",
     "secp256k1",
     "secp256k1-sys",
+    "bech32",
 ]
 
 [[bin]]
