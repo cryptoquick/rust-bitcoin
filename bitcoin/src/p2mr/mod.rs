@@ -18,13 +18,13 @@ use arbitrary::{Arbitrary, Unstructured};
 use internals::write_err;
 use io::Write;
 
-use crate::prelude::{ToOwned as _, Vec};
+use crate::prelude::{BTreeMap, BTreeSet, ToOwned as _, Vec};
 use crate::script::ScriptPubKeyBufExt as _;
 use crate::sighash::Annex;
 use crate::taproot::{
-    InvalidTaprootLeafVersionError, LeafVersion, TapNodeHash, TapNodeHashExt as _, TaprootBuilder,
-    TaprootBuilderError, TaprootMerkleBranch, TaprootMerkleBranchBuf, TAPROOT_ANNEX_PREFIX,
-    TAPROOT_CONTROL_NODE_SIZE, TAPROOT_LEAF_MASK,
+    InvalidTaprootLeafVersionError, LeafVersion, NodeInfo, TapNodeHash, TapNodeHashExt as _,
+    TaprootBuilder, TaprootBuilderError, TaprootMerkleBranch, TaprootMerkleBranchBuf,
+    TAPROOT_ANNEX_PREFIX, TAPROOT_CONTROL_NODE_SIZE, TAPROOT_LEAF_MASK,
 };
 use crate::{
     ScriptPubKey, ScriptPubKeyBuf, TapScriptBuf, TaprootLeaf, TaprootLeafBuf, Witness,
@@ -120,7 +120,7 @@ impl P2mrBuilder {
         let merkle_root_node_info =
             self.inner.try_into_node_info().map_err(|_| P2mrError::LeafAdditionError)?;
 
-        Ok(P2mrSpendInfo { merkle_root: Some(merkle_root_node_info.node_hash()) })
+        Ok(P2mrSpendInfo::from_node_info(merkle_root_node_info))
     }
 
     /// Converts the P2MR builder into a Taproot builder.
@@ -143,11 +143,63 @@ impl Default for P2mrBuilder {
     fn default() -> Self { Self::new() }
 }
 
-/// A struct for P2MR spend information.
+type P2mrScriptMerkleProofMap =
+    BTreeMap<(TaprootLeafBuf, LeafVersion), BTreeSet<TaprootMerkleBranchBuf>>;
+
+/// A struct for P2MR spend information: the merkle root of a script tree and the merkle branches
+/// of its leaves.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct P2mrSpendInfo {
-    /// The merkle root of the script path.
-    pub merkle_root: Option<TapNodeHash>,
+    merkle_root: TapNodeHash,
+    /// Map from (script, leaf_version) to the merkle branches of the leaves with that script and
+    /// version. Every set is non-empty. Hidden nodes count in the merkle root but are not in the
+    /// map.
+    script_map: P2mrScriptMerkleProofMap,
+}
+
+impl P2mrSpendInfo {
+    /// Computes the [`P2mrSpendInfo`] of the script tree `node`.
+    ///
+    /// This is useful when you want to manually build a script tree without using
+    /// [`P2mrBuilder`]. Hidden nodes count in the merkle root but have no control block.
+    pub fn from_node_info(node: NodeInfo) -> Self {
+        let mut script_map = P2mrScriptMerkleProofMap::new();
+        for leaf in node.leaf_nodes() {
+            if let Some((script, version)) = leaf.leaf().as_script() {
+                script_map
+                    .entry((script.to_owned(), version))
+                    .or_default()
+                    .insert(leaf.merkle_branch().to_owned());
+            }
+        }
+        Self { merkle_root: node.node_hash(), script_map }
+    }
+
+    /// Returns the merkle root of the script tree: the witness program of the P2MR output.
+    pub fn merkle_root(&self) -> TapNodeHash { self.merkle_root }
+
+    /// Returns a reference to the internal script map.
+    pub fn script_map(&self) -> &P2mrScriptMerkleProofMap { &self.script_map }
+
+    /// Constructs the [`P2mrControlBlock`] that spends the output through the given script of the
+    /// given version.
+    ///
+    /// # Returns
+    ///
+    /// - If the script is a leaf more than once, the control block of the shortest branch.
+    /// - If the script is not a leaf of this version, `None`.
+    pub fn control_block(
+        &self,
+        script_ver: &(TaprootLeafBuf, LeafVersion),
+    ) -> Option<P2mrControlBlock> {
+        let shortest = self
+            .script_map
+            .get(script_ver)?
+            .iter()
+            .min_by_key(|branch| branch.len())
+            .expect("every set of the script map is non-empty");
+        Some(P2mrControlBlock::with_leaf_version(script_ver.1, shortest.clone()))
+    }
 }
 
 /// A control block for P2MR (Pay to Merkle Root) script path spending.
@@ -526,9 +578,7 @@ mod tests {
         TaprootMerkleBranchBuf::decode(&raw).unwrap()
     }
 
-    fn root_of(builder: P2mrBuilder) -> TapNodeHash {
-        builder.finalize().unwrap().merkle_root.unwrap()
-    }
+    fn root_of(builder: P2mrBuilder) -> TapNodeHash { builder.finalize().unwrap().merkle_root() }
 
     fn different_version_leaves() -> P2mrBuilder {
         P2mrBuilder::new()
@@ -666,6 +716,98 @@ mod tests {
             leaf_version.to_string(),
             "invalid P2MR leaf version: leaf version(80) must have the least significant bit 0"
         );
+    }
+
+    // `p2mr_duplicate_leaves` in the BIP-0360 construction vectors: the same script at depth 1
+    // and at depth 2, and their control blocks.
+    const DUPLICATE: &str = "2071981521ad9fc9036687364118fb6ccd2035b96a423c59c5430e98310a11abe2ac";
+    const DUPLICATE_SIBLING: &str =
+        "20d5094d2dbe9b76e2c245a2b89b6006888952e2faa6a149ae318d69e520617748ac";
+    const DUPLICATE_ROOT: &str = "3ab4f80153012398a7df2df273b0bd3cdb839883320ff06d62e8cc1ecb351ba7";
+    const DUPLICATE_CONTROLS: [&str; 3] = [
+        "c13a9adbb72f00022f76909e0f4bbab37dacafadb59618a4a13a123e13cb6f3019",
+        "c1f154e8e8e17c31d3462d7132589ed29353c6fafdb884c5a6e04ea938834f0d9df154e8e8e17c31d3462d7132589ed29353c6fafdb884c5a6e04ea938834f0d9d",
+        "c1737ed1fe30bc42b8022d717b44f0d93516617af64a64753b7a06bf16b26cd711f154e8e8e17c31d3462d7132589ed29353c6fafdb884c5a6e04ea938834f0d9d",
+    ];
+
+    fn duplicate_leaves() -> P2mrBuilder {
+        P2mrBuilder::new()
+            .add_leaf(1, tapscript(DUPLICATE))
+            .unwrap()
+            .add_leaf(2, tapscript(DUPLICATE_SIBLING))
+            .unwrap()
+            .add_leaf(2, tapscript(DUPLICATE))
+            .unwrap()
+    }
+
+    #[test]
+    fn spend_info_gives_the_control_block_of_each_leaf() {
+        let info = different_version_leaves().finalize().unwrap();
+        let tapscript = info.control_block(&(leaf(TAPSCRIPT_LEAF), LeafVersion::TapScript));
+        assert_eq!(tapscript.unwrap().serialize(), bytes(TAPSCRIPT_CONTROL));
+        let future = info.control_block(&(leaf(FUTURE_LEAF), version(0xfa)));
+        assert_eq!(future.unwrap().serialize(), bytes(FUTURE_CONTROL));
+
+        let info = duplicate_leaves().finalize().unwrap();
+        let sibling = info.control_block(&(leaf(DUPLICATE_SIBLING), LeafVersion::TapScript));
+        assert_eq!(sibling.unwrap().serialize(), bytes(DUPLICATE_CONTROLS[1]));
+    }
+
+    #[test]
+    fn no_control_block_for_a_script_not_in_the_tree() {
+        let info = different_version_leaves().finalize().unwrap();
+        // The 0xfa script as a tapscript leaf, the tapscript leaf as a 0xfa one, an unknown
+        // script.
+        assert_eq!(info.control_block(&(leaf(FUTURE_LEAF), LeafVersion::TapScript)), None);
+        assert_eq!(info.control_block(&(leaf(TAPSCRIPT_LEAF), version(0xfa))), None);
+        assert_eq!(info.control_block(&(leaf(DUPLICATE), LeafVersion::TapScript)), None);
+        // A hidden leaf counts in the root but cannot be spent from this info.
+        let hidden = P2mrBuilder::new()
+            .add_leaf(1, tapscript(TAPSCRIPT_LEAF))
+            .unwrap()
+            .into_inner()
+            .add_hidden_node(1, TapNodeHash::from_script(&leaf(FUTURE_LEAF), version(0xfa)))
+            .unwrap();
+        let info = P2mrSpendInfo::from_node_info(hidden.try_into_node_info().unwrap());
+        assert_eq!(info.merkle_root(), node(ROOT));
+        assert_eq!(info.script_map().len(), 1);
+        assert_eq!(info.control_block(&(leaf(FUTURE_LEAF), version(0xfa))), None);
+    }
+
+    #[test]
+    fn spend_info_of_a_node_is_the_spend_info_of_its_builder() {
+        for builder in [different_version_leaves(), duplicate_leaves()] {
+            let node = builder.clone().into_inner().try_into_node_info().unwrap();
+            assert_eq!(P2mrSpendInfo::from_node_info(node), builder.finalize().unwrap());
+        }
+        assert_eq!(root_of(duplicate_leaves()), node(DUPLICATE_ROOT));
+    }
+
+    #[test]
+    fn every_control_block_proves_its_leaf_against_the_root() {
+        for builder in [different_version_leaves(), duplicate_leaves()] {
+            let info = builder.finalize().unwrap();
+            for (script_ver, branches) in info.script_map() {
+                for branch in branches {
+                    let control = P2mrControlBlock::with_leaf_version(script_ver.1, branch.clone());
+                    let decoded = P2mrControlBlock::decode(&control.serialize()).unwrap();
+                    assert!(decoded.verify_p2mr_commitment(info.merkle_root(), &script_ver.0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_duplicate_leaf_is_spent_through_its_shortest_branch() {
+        let info = duplicate_leaves().finalize().unwrap();
+        let key = (leaf(DUPLICATE), LeafVersion::TapScript);
+        let branches = &info.script_map()[&key];
+        let mut lengths: Vec<usize> = branches.iter().map(|b| b.len()).collect();
+        lengths.sort_unstable();
+        assert_eq!(lengths, [1, 2]);
+        assert_eq!(info.control_block(&key).unwrap().serialize(), bytes(DUPLICATE_CONTROLS[0]));
+        let deeper = branches.iter().find(|b| b.len() == 2).unwrap().clone();
+        assert_eq!(P2mrControlBlock::new(deeper).serialize(), bytes(DUPLICATE_CONTROLS[2]));
     }
 
     fn witness(elements: &[&[u8]]) -> Witness { Witness::from_slice(elements) }
