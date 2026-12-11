@@ -9,16 +9,21 @@
 //! the merge with current master. Some types were updated to match master's script/taproot API
 //! (`ScriptPubKeyBuf`, `TapScriptBuf`, `TaprootMerkleBranchBuf`, etc.).
 
+use core::convert::Infallible;
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 
+#[cfg(feature = "arbitrary")]
+use arbitrary::{Arbitrary, Unstructured};
+use internals::write_err;
 use io::Write;
 
-use crate::prelude::Vec;
+use crate::prelude::{ToOwned as _, Vec};
 use crate::script::ScriptPubKeyBufExt as _;
 use crate::taproot::{
-    LeafVersion, TapNodeHash, TapNodeHashExt as _, TaprootBuilder, TaprootBuilderError,
-    TaprootMerkleBranch, TaprootMerkleBranchBuf, TAPROOT_CONTROL_NODE_SIZE,
+    InvalidTaprootLeafVersionError, LeafVersion, TapNodeHash, TapNodeHashExt as _, TaprootBuilder,
+    TaprootBuilderError, TaprootMerkleBranch, TaprootMerkleBranchBuf, TAPROOT_CONTROL_NODE_SIZE,
+    TAPROOT_LEAF_MASK,
 };
 use crate::{
     ScriptPubKey, ScriptPubKeyBuf, TapScriptBuf, TaprootLeaf, TaprootLeafBuf, WitnessProgram,
@@ -30,13 +35,17 @@ use crate::{
 /// while only encoding 1 header byte. That mismatch is corrected here to match the encoder.
 pub const P2MR_CONTROL_BASE_SIZE: usize = 1;
 
-/// The control byte is the same as the control byte in a P2TR control block, including the 7 bits
-/// used to specify the tapleaf version.
-/// The parity bit of the control byte is always 1 since P2MR does not have a key-spend path.
+/// The control byte of a control block for a BIP-0342 tapscript leaf: leaf version 0xc0 with the
+/// low bit set.
 pub const P2MR_CONTROL_BYTE: u8 = 0xc1;
 
-/// P2MR leaf version will always be 0xc0.
+/// The leaf version of BIP-0342 tapscript.
+#[deprecated(since = "TBD", note = "use `LeafVersion::TapScript` instead")]
 pub const P2MR_LEAF_VERSION: u8 = 0xc0;
+
+/// The low bit of the control byte, which BIP-0360 requires to be set. In P2TR it holds the
+/// parity of the output key, which P2MR does not have.
+const P2MR_CONTROL_BYTE_LOW_BIT: u8 = 0x01;
 
 /// A wrapper around [`ScriptPubKeyBuf`] for P2MR (Pay to Merkle Root) scripts.
 pub struct P2mrScriptBuf {
@@ -141,21 +150,38 @@ pub struct P2mrSpendInfo {
 
 /// A control block for P2MR (Pay to Merkle Root) script path spending.
 ///
-/// This is a simplified version of Taproot's control block that excludes key-related fields.
+/// This is a simplified version of Taproot's control block that excludes key-related fields: the
+/// leaf version and the merkle branch of the leaf.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct P2mrControlBlock {
+    /// The leaf version of the script this control block proves.
+    pub leaf_version: LeafVersion,
     /// The merkle branch of the leaf.
     pub merkle_branch: TaprootMerkleBranchBuf,
 }
 
 impl P2mrControlBlock {
-    /// Creates a new P2MR control block.
+    /// Creates a new P2MR control block for a BIP-0342 tapscript leaf.
     ///
-    /// This is a simplified version of Taproot's control block that excludes key-related fields.
-    ///
-    /// The merkle branch is the path from the leaf to the merkle root.
-    pub fn new(merkle_branch: TaprootMerkleBranchBuf) -> Self { Self { merkle_branch } }
+    /// The merkle branch is the path from the leaf to the merkle root. For a leaf of another
+    /// version, use [`Self::with_leaf_version`].
+    pub fn new(merkle_branch: TaprootMerkleBranchBuf) -> Self {
+        Self::with_leaf_version(LeafVersion::TapScript, merkle_branch)
+    }
+
+    /// Creates a new P2MR control block for a leaf of the given version.
+    pub fn with_leaf_version(
+        leaf_version: LeafVersion,
+        merkle_branch: TaprootMerkleBranchBuf,
+    ) -> Self {
+        Self { leaf_version, merkle_branch }
+    }
+
+    /// Returns the control byte: the leaf version with its low bit set.
+    pub fn control_byte(&self) -> u8 {
+        self.leaf_version.to_consensus() | P2MR_CONTROL_BYTE_LOW_BIT
+    }
 
     /// Returns the size of control block. Faster and more efficient than calling
     /// `Self::serialize().len()`. Can be handy for fee estimation.
@@ -169,24 +195,32 @@ impl P2mrControlBlock {
     ///
     /// The number of bytes written to the writer.
     pub fn encode<W: Write + ?Sized>(&self, writer: &mut W) -> io::Result<usize> {
-        writer.write_all(&[P2MR_CONTROL_BYTE])?;
+        writer.write_all(&[self.control_byte()])?;
         self.merkle_branch.encode(writer)?;
         Ok(self.size())
     }
 
-    /// Decodes a P2MR control block from a slice.
-    pub fn decode(sl: &[u8]) -> Result<Self, P2mrError> {
-        if sl.len() < P2MR_CONTROL_BASE_SIZE
-            || !(sl.len() - P2MR_CONTROL_BASE_SIZE).is_multiple_of(TAPROOT_CONTROL_NODE_SIZE)
-        {
-            return Err(P2mrError::InvalidControlBlockSize(sl.len()));
+    /// Decodes a P2MR control block from a slice, checking its size before its control byte as
+    /// BIP-0360 does.
+    ///
+    /// # Errors
+    ///
+    /// - [`P2mrControlBlockError::InvalidSize`] if `sl` is not of size 1 + 32m for an integer m
+    ///   between 0 and 128 inclusive.
+    /// - [`P2mrControlBlockError::InvalidControlByte`] if the low bit of the control byte is not
+    ///   set.
+    /// - [`P2mrControlBlockError::InvalidLeafVersion`] if the leaf version is 0x50: BIP-0360
+    ///   accepts it, but [`LeafVersion`] cannot hold it since BIP-0341 excludes it from P2TR.
+    pub fn decode(sl: &[u8]) -> Result<Self, P2mrControlBlockError> {
+        let invalid_size = || P2mrControlBlockError::InvalidSize(sl.len());
+        let (&control_byte, nodes) = sl.split_first().ok_or_else(invalid_size)?;
+        let merkle_branch = TaprootMerkleBranch::decode(nodes).map_err(|_| invalid_size())?;
+        if control_byte & P2MR_CONTROL_BYTE_LOW_BIT == 0 {
+            return Err(P2mrControlBlockError::InvalidControlByte(control_byte));
         }
-        if sl[0] != P2MR_CONTROL_BYTE {
-            return Err(P2mrError::InvalidControlBlockSize(sl.len()));
-        }
-        let merkle_branch = TaprootMerkleBranchBuf::decode(&sl[P2MR_CONTROL_BASE_SIZE..])
-            .map_err(|_| P2mrError::InvalidControlBlockSize(sl.len()))?;
-        Ok(Self { merkle_branch })
+        let leaf_version = LeafVersion::from_consensus(control_byte & TAPROOT_LEAF_MASK)
+            .map_err(P2mrControlBlockError::InvalidLeafVersion)?;
+        Ok(Self { leaf_version, merkle_branch: merkle_branch.to_owned() })
     }
 
     /// Serializes the control block.
@@ -196,8 +230,29 @@ impl P2mrControlBlock {
         buf
     }
 
+    /// Computes the merkle root that `script`, a leaf of this control block's version, commits to
+    /// through this control block's merkle branch.
+    pub fn compute_merkle_root(&self, script: &TaprootLeaf) -> TapNodeHash {
+        let mut hash = TapNodeHash::from_script(script, self.leaf_version);
+        for node in &self.merkle_branch {
+            hash = TapNodeHash::from_node_hashes(hash, *node);
+        }
+        hash
+    }
+
+    /// Verifies that this control block proves `script` against `merkle_root`, the witness
+    /// program of the P2MR output being spent.
+    ///
+    /// Only checks that the script is a leaf of the tree whose root is `merkle_root`. Full
+    /// verification must also execute the script with the witness data.
+    pub fn verify_p2mr_commitment(&self, merkle_root: TapNodeHash, script: &TaprootLeaf) -> bool {
+        self.compute_merkle_root(script) == merkle_root
+    }
+
     /// Given a merkle_root and Script, verify that the merkle path found in this control block is
     /// correct.
+    ///
+    /// See [`Self::verify_p2mr_commitment`] for a version that does not panic.
     ///
     /// # Panics
     ///
@@ -207,40 +262,74 @@ impl P2mrControlBlock {
         script: &TaprootLeaf,
         merkle_root: TapNodeHash,
     ) {
-        // Initially the curr_hash is the leaf hash
-        let mut curr_hash = TapNodeHash::from_script(
-            script,
-            LeafVersion::from_consensus(P2MR_LEAF_VERSION).expect("0xc0 is valid"),
-        );
-
-        // re-construct the merkle root referencing the merkle path found in this control block
-        for elem in &self.merkle_branch {
-            curr_hash = TapNodeHash::from_node_hashes(curr_hash, *elem);
-        }
-
-        assert_eq!(merkle_root, curr_hash);
+        assert_eq!(merkle_root, self.compute_merkle_root(script));
     }
 
     /// Returns a borrowed view of the merkle branch.
     pub fn merkle_branch(&self) -> &TaprootMerkleBranch { self.merkle_branch.as_ref() }
 }
 
+#[cfg(feature = "arbitrary")]
+impl<'a> Arbitrary<'a> for P2mrControlBlock {
+    fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
+        Self::decode(u.arbitrary()?).map_err(|_| arbitrary::Error::IncorrectFormat)
+    }
+}
+
+/// An error decoding a P2MR control block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum P2mrControlBlockError {
+    /// The control block is not of size 1 + 32m for an integer m between 0 and 128 inclusive.
+    InvalidSize(usize),
+    /// The low bit of the control byte is not set.
+    InvalidControlByte(u8),
+    /// The leaf version of the control byte cannot be held by [`LeafVersion`].
+    InvalidLeafVersion(InvalidTaprootLeafVersionError),
+}
+
+impl From<Infallible> for P2mrControlBlockError {
+    fn from(never: Infallible) -> Self { match never {} }
+}
+
+impl fmt::Display for P2mrControlBlockError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidSize(len) => write!(f, "invalid P2MR control block size: {}", len),
+            Self::InvalidControlByte(byte) => {
+                write!(f, "invalid P2MR control byte {:#04x}: its low bit must be set", byte)
+            }
+            Self::InvalidLeafVersion(ref e) => write_err!(f, "invalid P2MR leaf version"; e),
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+impl std::error::Error for P2mrControlBlockError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidLeafVersion(e) => Some(e),
+            Self::InvalidSize(_) | Self::InvalidControlByte(_) => None,
+        }
+    }
+}
+
 /// An error type for P2MR (Pay to Merkle Root) scripts.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub enum P2mrError {
     /// An error that occurs when adding a leaf to the P2MR builder.
     LeafAdditionError,
-    /// Control block had an invalid length or header byte.
-    InvalidControlBlockSize(usize),
+}
+
+impl From<Infallible> for P2mrError {
+    fn from(never: Infallible) -> Self { match never {} }
 }
 
 impl fmt::Display for P2mrError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::LeafAdditionError => write!(f, "failed to add leaf to P2MR builder"),
-            Self::InvalidControlBlockSize(len) => {
-                write!(f, "invalid P2MR control block size: {}", len)
-            }
         }
     }
 }
@@ -249,13 +338,14 @@ impl fmt::Display for P2mrError {
 impl std::error::Error for P2mrError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::LeafAdditionError | Self::InvalidControlBlockSize(_) => None,
+            Self::LeafAdditionError => None,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use alloc::string::ToString;
     use alloc::vec;
 
     use super::*;
@@ -269,6 +359,8 @@ mod tests {
     const TAPSCRIPT_CONTROL: &str =
         "c1f224a923cd0021ab202ab139cc56802ddb92dcfc172b9212261a539df79a112a";
     const FUTURE_LEAF: &str = "06424950333431";
+    const FUTURE_CONTROL: &str =
+        "fb8ad69ec7cf41c2a4001fd1f738bf1e505ce2277acdcaa63fe4765192497f47a7";
 
     fn bytes(s: &str) -> Vec<u8> { hex::decode_to_vec(s).unwrap() }
 
@@ -280,6 +372,13 @@ mod tests {
 
     fn tapscript(s: &str) -> TapScriptBuf { TapScriptBuf::from_hex_no_length_prefix(s).unwrap() }
 
+    fn version(v: u8) -> LeafVersion { LeafVersion::from_consensus(v).unwrap() }
+
+    fn branch(nodes: usize) -> TaprootMerkleBranchBuf {
+        let raw: Vec<u8> = (0..nodes * TAPROOT_CONTROL_NODE_SIZE).map(|i| i as u8).collect();
+        TaprootMerkleBranchBuf::decode(&raw).unwrap()
+    }
+
     fn root_of(builder: P2mrBuilder) -> TapNodeHash {
         builder.finalize().unwrap().merkle_root.unwrap()
     }
@@ -288,7 +387,7 @@ mod tests {
         P2mrBuilder::new()
             .add_leaf(1, tapscript(TAPSCRIPT_LEAF))
             .unwrap()
-            .add_leaf_with_ver(1, leaf(FUTURE_LEAF), LeafVersion::from_consensus(0xfa).unwrap())
+            .add_leaf_with_ver(1, leaf(FUTURE_LEAF), version(0xfa))
             .unwrap()
     }
 
@@ -308,9 +407,134 @@ mod tests {
         for len in [0, 2, 32, 34, 1 + 129 * TAPROOT_CONTROL_NODE_SIZE] {
             assert_eq!(
                 P2mrControlBlock::decode(&vec![0xc1; len]),
-                Err(P2mrError::InvalidControlBlockSize(len))
+                Err(P2mrControlBlockError::InvalidSize(len))
             );
         }
+        // The size is checked before the control byte.
+        assert_eq!(
+            P2mrControlBlock::decode(&[0xc0, 0x00]),
+            Err(P2mrControlBlockError::InvalidSize(2))
+        );
+    }
+
+    #[test]
+    fn control_block_of_a_future_leaf_version() {
+        let control = P2mrControlBlock::decode(&bytes(FUTURE_CONTROL)).unwrap();
+        assert_eq!(control.leaf_version, version(0xfa));
+        assert_eq!(control.control_byte(), 0xfb);
+        assert_eq!(control.serialize(), bytes(FUTURE_CONTROL));
+        assert!(control.verify_p2mr_commitment(node(ROOT), &leaf(FUTURE_LEAF)));
+        let built = P2mrControlBlock::with_leaf_version(version(0xfa), control.merkle_branch);
+        assert_eq!(built.serialize(), bytes(FUTURE_CONTROL));
+    }
+
+    #[test]
+    fn control_bytes_without_their_low_bit_and_leaf_version_0x50_are_refused() {
+        for byte in [0xc0, 0xfa, 0x00, 0x50] {
+            assert_eq!(
+                P2mrControlBlock::decode(&[byte]),
+                Err(P2mrControlBlockError::InvalidControlByte(byte))
+            );
+        }
+        let mut low_bit_cleared = bytes(TAPSCRIPT_CONTROL);
+        low_bit_cleared[0] = 0xc0;
+        assert_eq!(
+            P2mrControlBlock::decode(&low_bit_cleared),
+            Err(P2mrControlBlockError::InvalidControlByte(0xc0))
+        );
+        // BIP-0360 accepts leaf version 0x50, which `LeafVersion` cannot hold.
+        let error = LeafVersion::from_consensus(0x50).unwrap_err();
+        assert_eq!(
+            P2mrControlBlock::decode(&[0x51]),
+            Err(P2mrControlBlockError::InvalidLeafVersion(error))
+        );
+    }
+
+    #[test]
+    fn tapscript_control_blocks_are_unchanged() {
+        let control = P2mrControlBlock::decode(&bytes(TAPSCRIPT_CONTROL)).unwrap();
+        assert_eq!(control.leaf_version, LeafVersion::TapScript);
+        assert_eq!(control.control_byte(), P2MR_CONTROL_BYTE);
+        assert!(control.verify_p2mr_commitment(node(ROOT), &leaf(TAPSCRIPT_LEAF)));
+        assert_eq!(
+            P2mrControlBlock::new(branch(3)),
+            P2mrControlBlock::with_leaf_version(LeafVersion::TapScript, branch(3))
+        );
+        assert_eq!(
+            P2mrControlBlock::decode(&[P2MR_CONTROL_BYTE]),
+            Ok(P2mrControlBlock::new(branch(0)))
+        );
+    }
+
+    #[test]
+    fn commitment_fails_for_another_leaf_version_script_or_root() {
+        let future = P2mrControlBlock::decode(&bytes(FUTURE_CONTROL)).unwrap();
+        let as_tapscript = P2mrControlBlock::new(future.merkle_branch.clone());
+        assert!(!as_tapscript.verify_p2mr_commitment(node(ROOT), &leaf(FUTURE_LEAF)));
+        assert!(!future.verify_p2mr_commitment(node(ROOT), &leaf(TAPSCRIPT_LEAF)));
+        assert!(!future.verify_p2mr_commitment(node(&TAPSCRIPT_CONTROL[2..]), &leaf(FUTURE_LEAF)));
+    }
+
+    #[test]
+    fn encoding_round_trips_for_every_version_and_depth() {
+        for v in [0xc0, 0xfa, 0x00, 0x52, 0xfe] {
+            for nodes in [0, 1, 7, 8, 128] {
+                let control = P2mrControlBlock::with_leaf_version(version(v), branch(nodes));
+                let encoded = control.serialize();
+                assert_eq!(encoded.len(), control.size());
+                assert_eq!(encoded.len(), 1 + 32 * nodes);
+                assert_eq!(encoded[0], v | 1);
+                assert_eq!(P2mrControlBlock::decode(&encoded), Ok(control));
+            }
+        }
+    }
+
+    #[test]
+    fn errors_name_their_cause() {
+        let leaf_version = P2mrControlBlockError::InvalidLeafVersion(
+            LeafVersion::from_consensus(0x50).unwrap_err(),
+        );
+        assert_eq!(
+            P2mrControlBlockError::InvalidSize(2).to_string(),
+            "invalid P2MR control block size: 2"
+        );
+        assert_eq!(
+            P2mrControlBlockError::InvalidControlByte(0xc0).to_string(),
+            "invalid P2MR control byte 0xc0: its low bit must be set"
+        );
+        assert_eq!(P2mrError::LeafAdditionError.to_string(), "failed to add leaf to P2MR builder");
+        #[cfg(feature = "std")]
+        {
+            use std::error::Error as _;
+
+            assert_eq!(leaf_version.to_string(), "invalid P2MR leaf version");
+            let source = leaf_version.source().unwrap().to_string();
+            assert_eq!(source, "leaf version(80) must have the least significant bit 0");
+            assert!(P2mrControlBlockError::InvalidSize(2).source().is_none());
+            assert!(P2mrControlBlockError::InvalidControlByte(0xc0).source().is_none());
+            assert!(P2mrError::LeafAdditionError.source().is_none());
+        }
+        #[cfg(not(feature = "std"))]
+        assert_eq!(
+            leaf_version.to_string(),
+            "invalid P2MR leaf version: leaf version(80) must have the least significant bit 0"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "arbitrary")]
+    fn arbitrary_control_blocks_are_decoded_ones() {
+        use arbitrary::{Arbitrary as _, Unstructured};
+
+        // `arbitrary` takes the size of a byte slice from the last byte of the data.
+        let mut data = bytes(TAPSCRIPT_CONTROL);
+        data.push(33);
+        let control = P2mrControlBlock::arbitrary(&mut Unstructured::new(&data)).unwrap();
+        assert_eq!(control.serialize(), bytes(TAPSCRIPT_CONTROL));
+        assert_eq!(
+            P2mrControlBlock::arbitrary(&mut Unstructured::new(&[0xc0, 0x01])).err(),
+            Some(arbitrary::Error::IncorrectFormat)
+        );
     }
 
     #[test]
