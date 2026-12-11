@@ -20,13 +20,15 @@ use io::Write;
 
 use crate::prelude::{ToOwned as _, Vec};
 use crate::script::ScriptPubKeyBufExt as _;
+use crate::sighash::Annex;
 use crate::taproot::{
     InvalidTaprootLeafVersionError, LeafVersion, TapNodeHash, TapNodeHashExt as _, TaprootBuilder,
-    TaprootBuilderError, TaprootMerkleBranch, TaprootMerkleBranchBuf, TAPROOT_CONTROL_NODE_SIZE,
-    TAPROOT_LEAF_MASK,
+    TaprootBuilderError, TaprootMerkleBranch, TaprootMerkleBranchBuf, TAPROOT_ANNEX_PREFIX,
+    TAPROOT_CONTROL_NODE_SIZE, TAPROOT_LEAF_MASK,
 };
 use crate::{
-    ScriptPubKey, ScriptPubKeyBuf, TapScriptBuf, TaprootLeaf, TaprootLeafBuf, WitnessProgram,
+    ScriptPubKey, ScriptPubKeyBuf, TapScriptBuf, TaprootLeaf, TaprootLeafBuf, Witness,
+    WitnessProgram,
 };
 
 /// Size of the P2MR control-block header (leaf version / parity byte only; no internal key).
@@ -212,14 +214,7 @@ impl P2mrControlBlock {
     /// - [`P2mrControlBlockError::InvalidLeafVersion`] if the leaf version is 0x50: BIP-0360
     ///   accepts it, but [`LeafVersion`] cannot hold it since BIP-0341 excludes it from P2TR.
     pub fn decode(sl: &[u8]) -> Result<Self, P2mrControlBlockError> {
-        let invalid_size = || P2mrControlBlockError::InvalidSize(sl.len());
-        let (&control_byte, nodes) = sl.split_first().ok_or_else(invalid_size)?;
-        let merkle_branch = TaprootMerkleBranch::decode(nodes).map_err(|_| invalid_size())?;
-        if control_byte & P2MR_CONTROL_BYTE_LOW_BIT == 0 {
-            return Err(P2mrControlBlockError::InvalidControlByte(control_byte));
-        }
-        let leaf_version = LeafVersion::from_consensus(control_byte & TAPROOT_LEAF_MASK)
-            .map_err(P2mrControlBlockError::InvalidLeafVersion)?;
+        let (leaf_version, merkle_branch) = decode_control_block(sl)?;
         Ok(Self { leaf_version, merkle_branch: merkle_branch.to_owned() })
     }
 
@@ -233,11 +228,7 @@ impl P2mrControlBlock {
     /// Computes the merkle root that `script`, a leaf of this control block's version, commits to
     /// through this control block's merkle branch.
     pub fn compute_merkle_root(&self, script: &TaprootLeaf) -> TapNodeHash {
-        let mut hash = TapNodeHash::from_script(script, self.leaf_version);
-        for node in &self.merkle_branch {
-            hash = TapNodeHash::from_node_hashes(hash, *node);
-        }
-        hash
+        compute_merkle_root(script, self.leaf_version, self.merkle_branch())
     }
 
     /// Verifies that this control block proves `script` against `merkle_root`, the witness
@@ -276,6 +267,119 @@ impl<'a> Arbitrary<'a> for P2mrControlBlock {
     }
 }
 
+fn decode_control_block(
+    sl: &[u8],
+) -> Result<(LeafVersion, &TaprootMerkleBranch), P2mrControlBlockError> {
+    let invalid_size = || P2mrControlBlockError::InvalidSize(sl.len());
+    let (&control_byte, nodes) = sl.split_first().ok_or_else(invalid_size)?;
+    let merkle_branch = TaprootMerkleBranch::decode(nodes).map_err(|_| invalid_size())?;
+    if control_byte & P2MR_CONTROL_BYTE_LOW_BIT == 0 {
+        return Err(P2mrControlBlockError::InvalidControlByte(control_byte));
+    }
+    let leaf_version = LeafVersion::from_consensus(control_byte & TAPROOT_LEAF_MASK)
+        .map_err(P2mrControlBlockError::InvalidLeafVersion)?;
+    Ok((leaf_version, merkle_branch))
+}
+
+fn compute_merkle_root(
+    script: &TaprootLeaf,
+    leaf_version: LeafVersion,
+    merkle_branch: &TaprootMerkleBranch,
+) -> TapNodeHash {
+    let mut hash = TapNodeHash::from_script(script, leaf_version);
+    for node in merkle_branch {
+        hash = TapNodeHash::from_node_hashes(hash, *node);
+    }
+    hash
+}
+
+/// The parts of a P2MR (BIP-0360) witness.
+///
+/// P2MR has no key path: every spend reveals a leaf script and its control block, after the
+/// initial stack and before an optional annex. Parsing applies the structural rules of the script
+/// validation of BIP-0360; it does not check the commitment (see [`Self::compute_merkle_root`]),
+/// run the script or verify signatures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct P2mrSpend<'a> {
+    witness: &'a Witness,
+    initial_stack_len: usize,
+    leaf_script: &'a TaprootLeaf,
+    leaf_version: LeafVersion,
+    merkle_branch: &'a TaprootMerkleBranch,
+    annex: Option<Annex<'a>>,
+}
+
+impl<'a> P2mrSpend<'a> {
+    /// Parses the witness of an input that spends a P2MR output.
+    ///
+    /// # Errors
+    ///
+    /// - [`P2mrSpendError::EmptyWitness`] if the witness has no element.
+    /// - [`P2mrSpendError::AnnexWithoutScript`] if the witness has exactly two elements and the
+    ///   last one is an annex (starts with 0x50).
+    /// - [`P2mrSpendError::FewerThanTwoElements`] if fewer than two elements are left once the
+    ///   annex is removed.
+    /// - [`P2mrSpendError::ControlBlock`] if the control block cannot be decoded.
+    pub fn from_witness(witness: &'a Witness) -> Result<Self, P2mrSpendError> {
+        let len = witness.len();
+        let last = witness.last().ok_or(P2mrSpendError::EmptyWitness)?;
+        let has_annex = len >= 2 && last.first() == Some(&TAPROOT_ANNEX_PREFIX);
+        if has_annex && len == 2 {
+            return Err(P2mrSpendError::AnnexWithoutScript);
+        }
+        let (annex, remaining) = if has_annex {
+            (Some(Annex::new(last).expect("starts with the annex prefix")), len - 1)
+        } else {
+            (None, len)
+        };
+        if remaining < 2 {
+            return Err(P2mrSpendError::FewerThanTwoElements);
+        }
+        let control_block = witness.get(remaining - 1).expect("remaining >= 2");
+        let (leaf_version, merkle_branch) =
+            decode_control_block(control_block).map_err(P2mrSpendError::ControlBlock)?;
+        let leaf_script =
+            TaprootLeaf::from_bytes(witness.get(remaining - 2).expect("remaining >= 2"));
+        Ok(Self {
+            witness,
+            initial_stack_len: remaining - 2,
+            leaf_script,
+            leaf_version,
+            merkle_branch,
+            annex,
+        })
+    }
+
+    /// Returns the elements the leaf script runs on: the witness without the script, the
+    /// control block and the annex.
+    pub fn initial_stack(&self) -> impl Iterator<Item = &'a [u8]> + 'a {
+        self.witness.iter().take(self.initial_stack_len)
+    }
+
+    /// Returns the revealed leaf script.
+    pub fn leaf_script(&self) -> &'a TaprootLeaf { self.leaf_script }
+
+    /// Returns the leaf version of the control block.
+    pub fn leaf_version(&self) -> LeafVersion { self.leaf_version }
+
+    /// Returns the merkle branch of the control block.
+    pub fn merkle_branch(&self) -> &'a TaprootMerkleBranch { self.merkle_branch }
+
+    /// Returns the control block, copying its merkle branch.
+    pub fn to_control_block(&self) -> P2mrControlBlock {
+        P2mrControlBlock::with_leaf_version(self.leaf_version, self.merkle_branch.to_owned())
+    }
+
+    /// Returns the annex, if the witness has one.
+    pub fn annex(&self) -> Option<Annex<'a>> { self.annex.clone() }
+
+    /// Computes the merkle root this spend commits to. The spend is valid for an output only if
+    /// this is the output's witness program.
+    pub fn compute_merkle_root(&self) -> TapNodeHash {
+        compute_merkle_root(self.leaf_script, self.leaf_version, self.merkle_branch)
+    }
+}
+
 /// An error decoding a P2MR control block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -310,6 +414,49 @@ impl std::error::Error for P2mrControlBlockError {
         match self {
             Self::InvalidLeafVersion(e) => Some(e),
             Self::InvalidSize(_) | Self::InvalidControlByte(_) => None,
+        }
+    }
+}
+
+/// An error parsing a P2MR witness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum P2mrSpendError {
+    /// The witness has no element.
+    EmptyWitness,
+    /// The witness has exactly two elements and the last one is an annex.
+    AnnexWithoutScript,
+    /// Fewer than two elements are left once the annex is removed.
+    FewerThanTwoElements,
+    /// The control block cannot be decoded.
+    ControlBlock(P2mrControlBlockError),
+}
+
+impl From<Infallible> for P2mrSpendError {
+    fn from(never: Infallible) -> Self { match never {} }
+}
+
+impl fmt::Display for P2mrSpendError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyWitness => write!(f, "empty P2MR witness"),
+            Self::AnnexWithoutScript => {
+                write!(f, "P2MR witness of two elements ending in an annex")
+            }
+            Self::FewerThanTwoElements => {
+                write!(f, "P2MR witness with fewer than two elements besides the annex")
+            }
+            Self::ControlBlock(ref e) => write_err!(f, "invalid P2MR control block"; e),
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+impl std::error::Error for P2mrSpendError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::ControlBlock(e) => Some(e),
+            Self::EmptyWitness | Self::AnnexWithoutScript | Self::FewerThanTwoElements => None,
         }
     }
 }
@@ -518,6 +665,117 @@ mod tests {
         assert_eq!(
             leaf_version.to_string(),
             "invalid P2MR leaf version: leaf version(80) must have the least significant bit 0"
+        );
+    }
+
+    fn witness(elements: &[&[u8]]) -> Witness { Witness::from_slice(elements) }
+
+    #[test]
+    fn witnesses_of_p2mr_spends_parse() {
+        // The 0xfa leaf spent with an empty initial stack (BIP-0360 spending vectors, group 0
+        // input 4).
+        let (script, control) = (leaf(FUTURE_LEAF), bytes(FUTURE_CONTROL));
+        let w = witness(&[script.as_bytes(), &control]);
+        let spend = P2mrSpend::from_witness(&w).unwrap();
+        assert_eq!(spend.initial_stack().count(), 0);
+        assert_eq!(spend.leaf_script(), script.as_script());
+        assert_eq!(spend.leaf_version(), version(0xfa));
+        assert_eq!(spend.merkle_branch().len(), 1);
+        assert_eq!(spend.annex(), None);
+        assert_eq!(spend.compute_merkle_root(), node(ROOT));
+
+        // A signature, the tapscript leaf, its control block and an annex.
+        let (script, control) = (leaf(TAPSCRIPT_LEAF), bytes(TAPSCRIPT_CONTROL));
+        let (signature, annex) = ([0x11; 64], [0x50, 0x01, 0x02]);
+        let w = witness(&[&signature, script.as_bytes(), &control, &annex]);
+        let spend = P2mrSpend::from_witness(&w).unwrap();
+        assert_eq!(spend.initial_stack().collect::<Vec<_>>(), [&signature[..]]);
+        assert_eq!(spend.leaf_script(), script.as_script());
+        assert_eq!(spend.leaf_version(), LeafVersion::TapScript);
+        assert_eq!(spend.annex().map(|a| a.as_bytes().to_vec()), Some(annex.to_vec()));
+        assert_eq!(spend.compute_merkle_root(), node(ROOT));
+    }
+
+    #[test]
+    fn malformed_witnesses_are_refused() {
+        let (script, control) = (leaf(TAPSCRIPT_LEAF), bytes(TAPSCRIPT_CONTROL));
+        let annex: &[u8] = &[0x50, 0xaa];
+        let cases: [(Witness, P2mrSpendError); 7] = [
+            (Witness::new(), P2mrSpendError::EmptyWitness),
+            (witness(&[&control]), P2mrSpendError::FewerThanTwoElements),
+            (witness(&[annex]), P2mrSpendError::FewerThanTwoElements),
+            (witness(&[script.as_bytes(), annex]), P2mrSpendError::AnnexWithoutScript),
+            (
+                witness(&[script.as_bytes(), &[]]),
+                P2mrSpendError::ControlBlock(P2mrControlBlockError::InvalidSize(0)),
+            ),
+            (
+                witness(&[script.as_bytes(), &[0xc0]]),
+                P2mrSpendError::ControlBlock(P2mrControlBlockError::InvalidControlByte(0xc0)),
+            ),
+            (
+                witness(&[script.as_bytes(), &control[..2], annex]),
+                P2mrSpendError::ControlBlock(P2mrControlBlockError::InvalidSize(2)),
+            ),
+        ];
+        for (w, error) in cases {
+            assert_eq!(P2mrSpend::from_witness(&w), Err(error));
+        }
+    }
+
+    #[test]
+    fn only_the_last_element_can_be_an_annex() {
+        // A stack element starting with 0x50 is not an annex, and parsing leaves the witness as
+        // it was.
+        let (script, control) = (leaf(TAPSCRIPT_LEAF), bytes(TAPSCRIPT_CONTROL));
+        let element: &[u8] = &[0x50, 0x01];
+        let w = witness(&[element, script.as_bytes(), &control]);
+        let before = w.clone();
+        let spend = P2mrSpend::from_witness(&w).unwrap();
+        assert_eq!(spend.annex(), None);
+        assert_eq!(spend.initial_stack().collect::<Vec<_>>(), [element]);
+        assert_eq!(w, before);
+    }
+
+    #[test]
+    fn a_parsed_witness_gives_back_its_control_block_and_can_commit_to_another_root() {
+        // The tapscript leaf with the control block of the 0xfa leaf parses: the commitment is
+        // what fails.
+        let (script, control) = (leaf(TAPSCRIPT_LEAF), bytes(FUTURE_CONTROL));
+        let w = witness(&[script.as_bytes(), &control]);
+        let spend = P2mrSpend::from_witness(&w).unwrap();
+        assert_eq!(spend.to_control_block().serialize(), control);
+        assert_ne!(spend.compute_merkle_root(), node(ROOT));
+        assert!(!spend.to_control_block().verify_p2mr_commitment(node(ROOT), spend.leaf_script()));
+    }
+
+    #[test]
+    fn spend_errors_name_their_cause() {
+        assert_eq!(P2mrSpendError::EmptyWitness.to_string(), "empty P2MR witness");
+        assert_eq!(
+            P2mrSpendError::AnnexWithoutScript.to_string(),
+            "P2MR witness of two elements ending in an annex"
+        );
+        assert_eq!(
+            P2mrSpendError::FewerThanTwoElements.to_string(),
+            "P2MR witness with fewer than two elements besides the annex"
+        );
+        let control_block = P2mrSpendError::ControlBlock(P2mrControlBlockError::InvalidSize(2));
+        #[cfg(feature = "std")]
+        {
+            use std::error::Error as _;
+
+            assert_eq!(control_block.to_string(), "invalid P2MR control block");
+            let source = control_block.source().unwrap().to_string();
+            assert_eq!(source, "invalid P2MR control block size: 2");
+            assert!(P2mrSpendError::EmptyWitness.source().is_none());
+            assert!(P2mrSpendError::AnnexWithoutScript.source().is_none());
+            assert!(P2mrSpendError::FewerThanTwoElements.source().is_none());
+        }
+        #[cfg(not(feature = "std"))]
+        assert_eq!(
+            control_block.to_string(),
+            "invalid P2MR control block: invalid P2MR control block size: 2"
         );
     }
 
