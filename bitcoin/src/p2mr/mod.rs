@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: CC0-1.0
 
-//! Pay-to-Merkle-Root (P2MR) as specified by BIP-360.
+//! Pay-to-Merkle-Root (P2MR) as specified by BIP-0360.
 //!
 //! P2MR is a witness v2 output type that commits to a merkle root of scripts without a
 //! key-path spend (unlike Taproot / P2TR).
-//!
-//! This module originated on the p2mr branch (formerly p2qrh / p2tsh) and was carried through
-//! the merge with current master. Some types were updated to match master's script/taproot API
-//! (`ScriptPubKeyBuf`, `TapScriptBuf`, `TaprootMerkleBranchBuf`, etc.).
 
 use core::convert::Infallible;
 use core::fmt;
@@ -32,9 +28,6 @@ use crate::{
 };
 
 /// Size of the P2MR control-block header (leaf version / parity byte only; no internal key).
-///
-/// Note: the original 0.32 implementation reused `TAPROOT_CONTROL_BASE_SIZE` (33) in size/decode
-/// while only encoding 1 header byte. That mismatch is corrected here to match the encoder.
 pub const P2MR_CONTROL_BASE_SIZE: usize = 1;
 
 /// The control byte of a control block for a BIP-0342 tapscript leaf: leaf version 0xc0 with the
