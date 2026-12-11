@@ -363,8 +363,11 @@ impl<'a> P2mrSpend<'a> {
     /// - [`P2mrSpendError::AnnexWithoutScript`] if the witness has exactly two elements and the
     ///   last one is an annex (starts with 0x50).
     /// - [`P2mrSpendError::FewerThanTwoElements`] if fewer than two elements are left once the
-    ///   annex is removed.
-    /// - [`P2mrSpendError::ControlBlock`] if the control block cannot be decoded.
+    ///   annex is removed. Since an annex is only removed from a witness of three elements or more,
+    ///   this is a witness of a single element.
+    /// - [`P2mrSpendError::ControlBlock`] if the control block cannot be decoded. This includes a
+    ///   control byte of 0x51 (leaf version 0x50): BIP-0360 allows it, but [`LeafVersion`] cannot
+    ///   hold it (see [`P2mrControlBlock::decode`]).
     pub fn from_witness(witness: &'a Witness) -> Result<Self, P2mrSpendError> {
         let len = witness.len();
         let last = witness.last().ok_or(P2mrSpendError::EmptyWitness)?;
@@ -471,7 +474,8 @@ pub enum P2mrSpendError {
     EmptyWitness,
     /// The witness has exactly two elements and the last one is an annex.
     AnnexWithoutScript,
-    /// Fewer than two elements are left once the annex is removed.
+    /// Fewer than two elements are left once the annex is removed: a witness of a single element,
+    /// since an annex is only removed from a witness of three elements or more.
     FewerThanTwoElements,
     /// The control block cannot be decoded.
     ControlBlock(P2mrControlBlockError),
