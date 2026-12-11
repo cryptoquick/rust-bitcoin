@@ -253,3 +253,142 @@ impl std::error::Error for P2mrError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec;
+
+    use super::*;
+    use crate::hex;
+
+    // From `p2mr_different_version_leaves` in the BIP-0360 construction vectors: a tapscript leaf
+    // and its sibling, a leaf of version 0xfa.
+    const ROOT: &str = "6c2dc106ab816b73f9d07e3cd1ef2c8c1256f519748e0813e4edd2405d277bef";
+    const TAPSCRIPT_LEAF: &str =
+        "20387671353e273264c495656e27e39ba899ea8fee3bb69fb2a680e22093447d48ac";
+    const TAPSCRIPT_CONTROL: &str =
+        "c1f224a923cd0021ab202ab139cc56802ddb92dcfc172b9212261a539df79a112a";
+    const FUTURE_LEAF: &str = "06424950333431";
+
+    fn bytes(s: &str) -> Vec<u8> { hex::decode_to_vec(s).unwrap() }
+
+    fn node(s: &str) -> TapNodeHash {
+        TapNodeHash::from_byte_array(bytes(s).try_into().expect("32 bytes"))
+    }
+
+    fn leaf(s: &str) -> TaprootLeafBuf { TaprootLeafBuf::from_hex_no_length_prefix(s).unwrap() }
+
+    fn tapscript(s: &str) -> TapScriptBuf { TapScriptBuf::from_hex_no_length_prefix(s).unwrap() }
+
+    fn root_of(builder: P2mrBuilder) -> TapNodeHash {
+        builder.finalize().unwrap().merkle_root.unwrap()
+    }
+
+    fn different_version_leaves() -> P2mrBuilder {
+        P2mrBuilder::new()
+            .add_leaf(1, tapscript(TAPSCRIPT_LEAF))
+            .unwrap()
+            .add_leaf_with_ver(1, leaf(FUTURE_LEAF), LeafVersion::from_consensus(0xfa).unwrap())
+            .unwrap()
+    }
+
+    #[test]
+    fn control_block_of_a_tapscript_leaf() {
+        let control = P2mrControlBlock::decode(&bytes(TAPSCRIPT_CONTROL)).unwrap();
+        assert_eq!(control.serialize(), bytes(TAPSCRIPT_CONTROL));
+        assert_eq!(control.size(), 33);
+        assert_eq!(control.merkle_branch().len(), 1);
+        assert_eq!(P2mrControlBlock::new(control.merkle_branch.clone()), control);
+        control.verify_script_in_merkle_root_path(&leaf(TAPSCRIPT_LEAF), node(ROOT));
+    }
+
+    #[test]
+    fn control_blocks_of_an_invalid_size_are_refused() {
+        // 1 + 32m bytes with m at most 128.
+        for len in [0, 2, 32, 34, 1 + 129 * TAPROOT_CONTROL_NODE_SIZE] {
+            assert_eq!(
+                P2mrControlBlock::decode(&vec![0xc1; len]),
+                Err(P2mrError::InvalidControlBlockSize(len))
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "left == right")]
+    fn verify_script_in_merkle_root_path_panics_for_another_root() {
+        let control = P2mrControlBlock::decode(&bytes(TAPSCRIPT_CONTROL)).unwrap();
+        let sibling = node(&TAPSCRIPT_CONTROL[2..]);
+        control.verify_script_in_merkle_root_path(&leaf(TAPSCRIPT_LEAF), sibling);
+    }
+
+    #[test]
+    fn builders_refuse_a_leaf_deeper_than_128_and_an_incomplete_tree() {
+        assert_eq!(
+            P2mrBuilder::new().add_leaf(129, tapscript("51")).err(),
+            Some(P2mrError::LeafAdditionError)
+        );
+        assert_eq!(
+            P2mrBuilder::new().add_leaf_with_ver(129, leaf("51"), LeafVersion::TapScript).err(),
+            Some(P2mrError::LeafAdditionError)
+        );
+        assert_eq!(P2mrBuilder::new().finalize(), Err(P2mrError::LeafAdditionError));
+        let incomplete = P2mrBuilder::new().add_leaf(1, tapscript("51")).unwrap();
+        assert_eq!(incomplete.finalize(), Err(P2mrError::LeafAdditionError));
+        assert_eq!(
+            P2mrBuilder::with_huffman_tree(Vec::<(u32, TapScriptBuf)>::new()).err(),
+            Some(TaprootBuilderError::EmptyTree)
+        );
+    }
+
+    #[test]
+    fn default_builder_is_a_new_builder() {
+        assert_eq!(P2mrBuilder::default().finalize(), Err(P2mrError::LeafAdditionError));
+        assert_eq!(
+            root_of(P2mrBuilder::default().add_leaf(0, tapscript("51")).unwrap()),
+            root_of(P2mrBuilder::new().add_leaf(0, tapscript("51")).unwrap())
+        );
+    }
+
+    #[test]
+    fn huffman_root_does_not_depend_on_the_order_of_the_scripts() {
+        let forward =
+            vec![(1, tapscript(TAPSCRIPT_LEAF)), (2, tapscript("51")), (3, tapscript("52"))];
+        let mut backward = forward.clone();
+        backward.reverse();
+        assert_eq!(
+            root_of(P2mrBuilder::with_huffman_tree(forward).unwrap()),
+            root_of(P2mrBuilder::with_huffman_tree(backward).unwrap())
+        );
+    }
+
+    #[test]
+    fn huffman_tree_builds_the_same_root_as_the_leaves_at_their_depths() {
+        let weighted = vec![(1, tapscript(TAPSCRIPT_LEAF)), (2, tapscript("51"))];
+        let by_hand = P2mrBuilder::new()
+            .add_leaf(1, tapscript(TAPSCRIPT_LEAF))
+            .unwrap()
+            .add_leaf(1, tapscript("51"))
+            .unwrap();
+        assert_eq!(root_of(P2mrBuilder::with_huffman_tree(weighted).unwrap()), root_of(by_hand));
+    }
+
+    #[test]
+    fn the_taproot_builder_is_reached_through_deref_and_into_inner() {
+        let mut builder = P2mrBuilder::new();
+        let inner: &mut TaprootBuilder = &mut builder;
+        *inner = TaprootBuilder::new().add_leaf(0, tapscript("51")).unwrap();
+        assert!(builder.is_finalizable());
+        let root = root_of(builder.clone());
+        assert_eq!(root, root_of(P2mrBuilder::new().add_leaf(0, tapscript("51")).unwrap()));
+        assert_eq!(builder.into_inner().try_into_node_info().unwrap().node_hash(), root);
+    }
+
+    #[test]
+    fn script_pubkey_is_the_witness_v2_program_of_the_root() {
+        let root = root_of(different_version_leaves());
+        assert_eq!(root, node(ROOT));
+        let script = P2mrScriptBuf::new_p2mr(root);
+        assert_eq!(script.as_script().as_bytes(), bytes(&alloc::format!("5220{}", ROOT)));
+        assert_eq!(P2mrScriptBuf::new(script.as_scriptbuf()).as_scriptbuf(), script.as_scriptbuf());
+    }
+}
