@@ -1,5 +1,5 @@
 [package]
-name = "bitcoin-network-kind"
+name = "bitcoin-p2mr-network-kind"
 version = "1.0.0"
 authors = ["Andrew Poelstra <apoelstra@wpsoftware.net>"]
 license = "CC0-1.0"
@@ -12,6 +12,9 @@ readme = "README.md"
 edition = "2021"
 rust-version = "1.100.1"
 exclude = ["api", "tests", "contrib"]
+
+[lib]
+name = "bitcoin_network_kind"
 
 [features]
 default = ["std"]

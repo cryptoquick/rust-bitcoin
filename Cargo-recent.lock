@@ -89,16 +89,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "bitcoin-addresses"
+name = "bitcoin-p2mr-addresses"
 version = "0.0.0"
 dependencies = [
  "base58ck 0.5.0",
  "bech32 0.12.0",
- "bitcoin-crypto",
+ "bitcoin-p2mr-crypto",
  "bitcoin-internals 0.8.2",
- "bitcoin-network-kind",
+ "bitcoin-p2mr-network-kind",
  "bitcoin-p2mr-primitives",
- "bitcoin-taproot-primitives",
+ "bitcoin-p2mr-taproot-primitives",
  "bitcoin_hashes 1.2.0",
  "serde",
  "serde_json",
@@ -138,13 +138,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "bitcoin-crypto"
+name = "bitcoin-p2mr-crypto"
 version = "0.4.0"
 dependencies = [
  "arbitrary",
  "base58ck 0.5.0",
  "bitcoin-internals 0.8.2",
- "bitcoin-network-kind",
+ "bitcoin-p2mr-network-kind",
  "bitcoin-p2mr-primitives",
  "bitcoin_hashes 1.2.0",
  "hex-conservative 1.3.0",
@@ -203,15 +203,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "bitcoin-key-expression"
-version = "0.1.0"
+name = "bitcoin-p2mr-key-expression"
+version = "0.1.1"
 dependencies = [
  "arbitrary",
  "base58ck 0.5.0",
  "bincode",
- "bitcoin-crypto",
+ "bitcoin-p2mr-crypto",
  "bitcoin-internals 0.8.2",
- "bitcoin-network-kind",
+ "bitcoin-p2mr-network-kind",
  "bitcoin_hashes 1.2.0",
  "hex-conservative 1.3.0",
  "serde",
@@ -219,7 +219,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "bitcoin-network-kind"
+name = "bitcoin-p2mr-network-kind"
 version = "1.0.0"
 dependencies = [
  "arbitrary",
@@ -231,23 +231,23 @@ dependencies = [
 
 [[package]]
 name = "bitcoin-p2mr-pqc"
-version = "0.33.0-beta-p2mr-pqc.1"
+version = "0.33.0-beta-p2mr-pqc.2"
 dependencies = [
  "arbitrary",
  "base58ck 0.5.0",
  "base64",
  "bech32 0.12.0",
  "bincode",
- "bitcoin-addresses",
+ "bitcoin-p2mr-addresses",
  "bitcoin-consensus-encoding 1.3.0",
- "bitcoin-crypto",
+ "bitcoin-p2mr-crypto",
  "bitcoin-internals 0.8.2",
  "bitcoin-io 0.6.0",
- "bitcoin-key-expression",
- "bitcoin-network-kind",
+ "bitcoin-p2mr-key-expression",
+ "bitcoin-p2mr-network-kind",
  "bitcoin-p2mr-primitives",
  "bitcoin-p2mr-units",
- "bitcoin-taproot-primitives",
+ "bitcoin-p2mr-taproot-primitives",
  "bitcoin_hashes 1.2.0",
  "bitcoinconsensus",
  "hex-conservative 1.3.0",
@@ -292,7 +292,7 @@ dependencies = [
  "arbitrary",
  "bitcoin-consensus-encoding 1.3.0",
  "bitcoin-internals 0.8.2",
- "bitcoin-network-kind",
+ "bitcoin-p2mr-network-kind",
  "bitcoin-p2mr-primitives",
  "bitcoin_hashes 1.2.0",
  "hex-conservative 1.3.0",
@@ -300,12 +300,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "bitcoin-taproot-primitives"
-version = "0.1.0"
+name = "bitcoin-p2mr-taproot-primitives"
+version = "0.1.1"
 dependencies = [
  "arbitrary",
  "bitcoin-consensus-encoding 1.3.0",
- "bitcoin-crypto",
+ "bitcoin-p2mr-crypto",
  "bitcoin-internals 0.8.2",
  "bitcoin_hashes 1.2.0",
  "secp256k1 0.33.1",
