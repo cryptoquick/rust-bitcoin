@@ -1,6 +1,6 @@
 [package]
 name = "bitcoin-p2mr-pqc"
-version = "0.33.0-beta-p2mr-pqc.1"
+version = "0.33.0-beta-p2mr-pqc.2"
 authors = ["Andrew Poelstra <apoelstra@wpsoftware.net>"]
 license = "CC0-1.0"
 repository = "https://github.com/rust-bitcoin/rust-bitcoin/"
@@ -29,20 +29,20 @@ secp-recovery = ["secp256k1/recovery"]
 arbitrary = ["crypto/arbitrary", "dep:arbitrary", "units/arbitrary", "primitives/arbitrary", "hashes/arbitrary", "key-expression/arbitrary", "secp256k1/arbitrary", "taproot-primitives/arbitrary", "network/arbitrary"]
 
 [dependencies]
-addresses = { package = "bitcoin-addresses", path = "../addresses", version = "0.0.0", default-features = false, features = ["alloc"] }
+addresses = { package = "bitcoin-p2mr-addresses", path = "../addresses", version = "0.0.0", default-features = false, features = ["alloc"] }
 base58 = { package = "base58ck", path = "../base58", version = "0.5.0", default-features = false, features = ["alloc"] }
 bech32 = { version = "0.12.0", default-features = false, features = ["alloc"] }
-crypto = { package = "bitcoin-crypto", path = "../crypto", version = "0.4.0", default-features = false, features = ["alloc", "hex"] }
+crypto = { package = "bitcoin-p2mr-crypto", path = "../crypto", version = "0.4.0", default-features = false, features = ["alloc", "hex"] }
 hashes = { package = "bitcoin_hashes", path = "../hashes", version = "1.1.0", default-features = false, features = ["alloc", "hex"] }
-key-expression = { package = "bitcoin-key-expression", path = "../key_expression", version = "0.1.0", default-features = false, features = ["alloc"] }
+key-expression = { package = "bitcoin-p2mr-key-expression", path = "../key_expression", version = "0.1.1", default-features = false, features = ["alloc"] }
 encoding = { package = "bitcoin-consensus-encoding", path = "../consensus_encoding", version = "1.3.0", default-features = false, features = ["alloc", "hex"] }
 hex = { package = "hex-conservative", version = "1.1.0", default-features = false, features = ["alloc"] }
 internals = { package = "bitcoin-internals", path = "../internals", version = "0.8.2", features = ["alloc"] }
 io = { package = "bitcoin-io", path = "../io", version = "0.6.0", default-features = false, features = ["alloc", "hashes"] }
-network = { package = "bitcoin-network-kind", path = "../network", version = "1.0.0", default-features = false, features = ["alloc"]}
+network = { package = "bitcoin-p2mr-network-kind", path = "../network", version = "1.0.0", default-features = false, features = ["alloc"]}
 primitives = { package = "bitcoin-p2mr-primitives", path = "../primitives", version = "0.33.0-beta-p2mr-pqc.1", default-features = false, features = ["alloc", "hex"] }
 secp256k1 = { version = "0.33.0", default-features = false, features = ["alloc"] }
-taproot-primitives = { package = "bitcoin-taproot-primitives", path = "../taproot_primitives", version = "0.1.0", default-features = false, features = ["alloc", "hex"] }
+taproot-primitives = { package = "bitcoin-p2mr-taproot-primitives", path = "../taproot_primitives", version = "0.1.1", default-features = false, features = ["alloc", "hex"] }
 units = { package = "bitcoin-p2mr-units", path = "../units", version = "0.8.0", default-features = false, features = ["alloc"] }
 
 arbitrary = { version = "1.4.1", optional = true }

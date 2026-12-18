@@ -35,7 +35,7 @@ pub const P2MR_CONTROL_BASE_SIZE: usize = 1;
 pub const P2MR_CONTROL_BYTE: u8 = 0xc1;
 
 /// The leaf version of BIP-0342 tapscript.
-#[deprecated(since = "TBD", note = "use `LeafVersion::TapScript` instead")]
+#[deprecated(since = "0.33.0-beta-p2mr-pqc.2", note = "use `LeafVersion::TapScript` instead")]
 pub const P2MR_LEAF_VERSION: u8 = 0xc0;
 
 /// The low bit of the control byte, which BIP-0360 requires to be set. In P2TR it holds the

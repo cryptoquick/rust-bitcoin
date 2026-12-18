@@ -32,16 +32,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "efbd3e1070bbdf4cd88a75264e18e8a26f7cb5c6949eadf0ceb85fb159cf08f8"
 
 [[package]]
-name = "bitcoin-addresses"
+name = "bitcoin-p2mr-addresses"
 version = "0.0.0"
 dependencies = [
  "base58ck",
  "bech32",
- "bitcoin-crypto",
+ "bitcoin-p2mr-crypto",
  "bitcoin-internals",
- "bitcoin-network-kind",
+ "bitcoin-p2mr-network-kind",
  "bitcoin-p2mr-primitives",
- "bitcoin-taproot-primitives",
+ "bitcoin-p2mr-taproot-primitives",
  "bitcoin_hashes",
  "serde",
 ]
@@ -56,12 +56,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "bitcoin-crypto"
+name = "bitcoin-p2mr-crypto"
 version = "0.4.0"
 dependencies = [
  "base58ck",
  "bitcoin-internals",
- "bitcoin-network-kind",
+ "bitcoin-p2mr-network-kind",
  "bitcoin-p2mr-primitives",
  "bitcoin_hashes",
  "hex-conservative",
@@ -83,20 +83,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "bitcoin-key-expression"
-version = "0.1.0"
+name = "bitcoin-p2mr-key-expression"
+version = "0.1.1"
 dependencies = [
  "base58ck",
- "bitcoin-crypto",
+ "bitcoin-p2mr-crypto",
  "bitcoin-internals",
- "bitcoin-network-kind",
+ "bitcoin-p2mr-network-kind",
  "bitcoin_hashes",
  "hex-conservative",
  "serde",
 ]
 
 [[package]]
-name = "bitcoin-network-kind"
+name = "bitcoin-p2mr-network-kind"
 version = "1.0.0"
 dependencies = [
  "bitcoin-internals",
@@ -105,20 +105,20 @@ dependencies = [
 
 [[package]]
 name = "bitcoin-p2mr-pqc"
-version = "0.33.0-beta-p2mr-pqc.1"
+version = "0.33.0-beta-p2mr-pqc.2"
 dependencies = [
  "base58ck",
  "bech32",
- "bitcoin-addresses",
+ "bitcoin-p2mr-addresses",
  "bitcoin-consensus-encoding",
- "bitcoin-crypto",
+ "bitcoin-p2mr-crypto",
  "bitcoin-internals",
  "bitcoin-io",
- "bitcoin-key-expression",
- "bitcoin-network-kind",
+ "bitcoin-p2mr-key-expression",
+ "bitcoin-p2mr-network-kind",
  "bitcoin-p2mr-primitives",
  "bitcoin-p2mr-units",
- "bitcoin-taproot-primitives",
+ "bitcoin-p2mr-taproot-primitives",
  "bitcoin_hashes",
  "hex-conservative",
  "secp256k1",
@@ -145,11 +145,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "bitcoin-taproot-primitives"
-version = "0.1.0"
+name = "bitcoin-p2mr-taproot-primitives"
+version = "0.1.1"
 dependencies = [
  "bitcoin-consensus-encoding",
- "bitcoin-crypto",
+ "bitcoin-p2mr-crypto",
  "bitcoin-internals",
  "bitcoin_hashes",
  "secp256k1",
