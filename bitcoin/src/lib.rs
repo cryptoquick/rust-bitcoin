@@ -181,6 +181,8 @@ pub type PublicKey = LegacyPublicKey;
 #[doc(inline)]
 pub use key_expression::bip32;
 
+#[doc(no_inline)]
+pub use crate::p2mr::{P2mrControlBlockError, P2mrError, P2mrSpendError};
 #[doc(inline)]
 pub use crate::{
     address::{Address, AddressParams, AddressType, KnownHrp},
@@ -192,7 +194,7 @@ pub use crate::{
     crypto::sighash::{self, LegacySighash, SegwitV0Sighash, TapSighash, TapSighashTag},
     network::params::{self, Params},
     network::{Network, NetworkKind, TestnetVersion},
-    p2mr::{P2mrBuilder, P2mrControlBlock, P2mrError, P2mrScriptBuf, P2mrSpendInfo},
+    p2mr::{P2mrBuilder, P2mrControlBlock, P2mrScriptBuf, P2mrSpend, P2mrSpendInfo},
     pow::{Target, Work},
     sighash::{EcdsaSighashType, TapSighashType},
     taproot::{TapBranchTag, TapLeafHash, TapLeafTag, TapNodeHash, TapTweakHash, TapTweakTag},
